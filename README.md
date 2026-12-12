@@ -2,7 +2,7 @@
 
 _Portable Rust and Tauri v2 desktop runtime for running private local LLMs, Vision models, and Stable Diffusion directly from a USB drive with zero host trace_
 
-PARE evolves a lightweight Windows batch launcher ([v1.bat](v1.bat)) into a self-contained native application built with Rust, Tauri v2[^1], React, TypeScript, and Tailwind CSS. Models, inference runtimes, chat history, generated images, and caches stay inside the portable drive so you can plug into any Windows PC, use its GPU and RAM, and unplug cleanly.
+PARE is a self-contained native desktop application built with Rust, Tauri v2[^1], React, TypeScript, and Tailwind CSS. Models, inference runtimes, chat history, generated images, and caches stay inside the portable drive so you can plug into any Windows PC, use its GPU and RAM, and unplug cleanly.
 
 [![CI](https://github.com/RudraSB23/pare/actions/workflows/ci.yml/badge.svg)](https://github.com/RudraSB23/pare/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/RudraSB23/pare)](https://github.com/RudraSB23/pare/releases)

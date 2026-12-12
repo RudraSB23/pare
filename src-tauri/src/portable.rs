@@ -44,7 +44,7 @@ pub fn resolve_portable_root() -> PathBuf {
     // Development mode (`cargo tauri dev` runs from src-tauri/target/debug): walk up ancestors.
     for ancestor in exe_dir.ancestors() {
         if ancestor.join("runtimes").is_dir()
-            || (ancestor.join("v1.bat").is_file() && ancestor.join("models").is_dir())
+            || (ancestor.join("src-tauri").is_dir() && ancestor.join("models").is_dir())
         {
             return ancestor.to_path_buf();
         }
