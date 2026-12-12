@@ -17,6 +17,7 @@ models/*.gguf
 # Portable runtime data & generated media
 .pare/
 outputs/
+media/
 
 # OS & editor clutter
 .DS_Store

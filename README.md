@@ -8,6 +8,9 @@ PARE is a self-contained native desktop application built with Rust, Tauri v2[^1
 [![Latest Release](https://img.shields.io/github/v/release/RudraSB23/pare)](https://github.com/RudraSB23/pare/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+![PARE Chat Studio streaming Gemma-4 E2B Vision from USB drive A: at 86.2 tok/s with zero host trace](docs/images/pare_chat_studio.png)
+_Figure 1: PARE Chat Studio running Gemma-4 E2B Vision directly from drive `A:\` at 86.2 tok/s with `NO PC TRACE` verification and live GPU/RAM telemetry_
+
 ---
 
 ## 📋 Table of contents
@@ -43,7 +46,7 @@ PARE is a self-contained native desktop application built with Rust, Tauri v2[^1
 ```bash
 # Clone the repository
 git clone https://github.com/RudraSB23/pare.git
-cd pendrive-ai
+cd pare
 
 # Install frontend dependencies
 pnpm install
@@ -227,6 +230,9 @@ flowchart LR
 | `CPU ONLY` | No compatible GPU or insufficient VRAM headroom | Routes to `llama-cpu` AVX2/x64 binary |
 | `WON'T FIT` | Exceeds active VRAM + system RAM budgets | Warns before loading or downloading |
 
+![PARE Models view showing native GGUF inspection with Full GPU and Hybrid VRAM layer splits](docs/images/pare_models_fit_engine.jpg)
+_Figure 2: Local USB model library with automatic GGUF parsing, vision projector pairing, and `FULL GPU` / `HYBRID` layer offload predictions_
+
 ### Runtime engine and VRAM swap lifecycle
 
 Because a portable laptop or workstation GPU cannot safely hold an LLM and a Stable Diffusion pipeline in VRAM simultaneously, the process supervisor enforces **mutual-exclusion swapping** and gates chat/image requests behind explicit `Idle`, `Loading`, and `Ready` states.
@@ -262,6 +268,12 @@ stateDiagram-v2
 - **Image Studio** — Generate PNGs locally via `sd-server.exe` CUDA, track generation progress, and store outputs inside `outputs/` (or RAM-only when Incognito is active).
 - **Custom Hardware Lab** — Override VRAM/RAM budgets, switch `Auto`/`CUDA`/`CPU` backends, tune `-ngl`, KV cache quantization (`q8_0`, `q4_0`, `f16`), Flash Attention, and `--no-mmap`, or benchmark USB drive sequential read speed.
 - **Hugging Face Catalog & Setup Wizard** — Discover hardware-ranked GGUF/SD models[^7], inspect exact quantizations with live Fit Badges, download with HTTP `Range` resume, and auto-install runtime binaries on blank drives.
+
+![PARE Device and Hardware Lab showing live GPU, CPU, USB read speed, and custom memory limit presets](docs/images/pare_hardware_lab.jpg)
+_Figure 3: Hardware Lab displaying live host GPU/CPU telemetry, USB sequential read benchmark, installed runtimes, and custom hardware simulation presets_
+
+![PARE Image Studio generating an isometric hardware cutaway locally with SDXL Turbo](docs/images/pare_image_studio.jpg)
+_Figure 4: Offline Image Studio running `sd_xl_turbo_1.0_fp16` on local CUDA with outputs saved directly to the portable drive_
 
 ---
 
