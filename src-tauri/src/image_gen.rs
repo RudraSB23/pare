@@ -1,0 +1,173 @@
+use crate::db::{Database, GeneratedImageRecord};
+use crate::portable::PortablePaths;
+use base64::Engine as _;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ImageGenRequest {
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f64,
+    pub seed: i64,
+    #[serde(default)]
+    pub incognito: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImageGenResult {
+    pub record: GeneratedImageRecord,
+}
+
+pub async fn generate_sd_image(
+    paths: &PortablePaths,
+    db: &Database,
+    port: u16,
+    model_name: &str,
+    req: ImageGenRequest,
+) -> Result<GeneratedImageRecord, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let start = Instant::now();
+    let size_str = format!("{}x{}", req.width, req.height);
+
+    // sd-server supports OpenAI /v1/images/generations as well as /v1/txt2img
+    let url = format!("http://127.0.0.1:{port}/v1/images/generations");
+    let mut body = json!({
+        "prompt": req.prompt,
+        "size": size_str,
+        "n": 1,
+        "response_format": "b64_json",
+        "steps": req.steps,
+        "sample_steps": req.steps,
+        "cfg_scale": req.cfg_scale,
+    });
+
+    if !req.negative_prompt.trim().is_empty() {
+        body["negative_prompt"] = json!(req.negative_prompt);
+    }
+    if req.seed >= 0 {
+        body["seed"] = json!(req.seed);
+    }
+
+    let resp = client
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Failed calling sd-server: {e}"))?;
+
+    let b64_img = if resp.status().is_success() {
+        let val: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Invalid JSON from sd-server: {e}"))?;
+        val.get("data")
+            .and_then(|d| d.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|item| item.get("b64_json"))
+            .and_then(|s| s.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| format!("Unexpected sd-server payload: {val}"))?
+    } else {
+        // Fallback to /v1/txt2img endpoint
+        let txt2img_url = format!("http://127.0.0.1:{port}/v1/txt2img");
+        let fallback_body = json!({
+            "prompt": req.prompt,
+            "negative_prompt": req.negative_prompt,
+            "width": req.width,
+            "height": req.height,
+            "steps": req.steps,
+            "cfg_scale": req.cfg_scale,
+            "seed": req.seed,
+        });
+        let fb_resp = client
+            .post(&txt2img_url)
+            .json(&fallback_body)
+            .send()
+            .await
+            .map_err(|e| format!("sd-server txt2img failed: {e}"))?;
+        if !fb_resp.status().is_success() {
+            let status = fb_resp.status();
+            let err_txt = fb_resp.text().await.unwrap_or_default();
+            return Err(format!("sd-server error ({status}): {err_txt}"));
+        }
+        let val: Value = fb_resp.json().await.map_err(|e| e.to_string())?;
+        val.get("images")
+            .and_then(|d| d.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|s| s.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| format!("Unexpected txt2img response: {val}"))?
+    };
+
+    let clean_b64 = b64_img
+        .split(',')
+        .last()
+        .unwrap_or(&b64_img)
+        .trim();
+    let png_bytes = base64::engine::general_purpose::STANDARD
+        .decode(clean_b64)
+        .map_err(|e| format!("Failed decoding generated PNG base64: {e}"))?;
+
+    let id = Uuid::new_v4().to_string();
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+    let data_url = format!("data:image/png;base64,{clean_b64}");
+
+    let file_path = if req.incognito {
+        "RAM (Incognito)".to_string()
+    } else {
+        let ts = Utc::now().format("%Y%m%d_%H%M%S").to_string();
+        let filename = format!("pare_{ts}_{}.png", &id[..8]);
+        let out_path = paths.outputs_dir.join(&filename);
+        fs::write(&out_path, &png_bytes)
+            .map_err(|e| format!("Failed writing output image: {e}"))?;
+        out_path.to_string_lossy().to_string()
+    };
+
+    let rec = GeneratedImageRecord {
+        id,
+        prompt: req.prompt,
+        negative_prompt: req.negative_prompt,
+        model_name: model_name.to_string(),
+        width: req.width,
+        height: req.height,
+        steps: req.steps,
+        cfg_scale: req.cfg_scale,
+        seed: req.seed,
+        file_path,
+        data_url: Some(data_url),
+        elapsed_ms,
+        created_at: Utc::now().to_rfc3339(),
+    };
+
+    if !req.incognito {
+        db.insert_generated_image(&rec)?;
+    }
+    Ok(rec)
+}
+
+pub fn attach_data_urls(records: Vec<GeneratedImageRecord>) -> Vec<GeneratedImageRecord> {
+    records
+        .into_iter()
+        .map(|mut rec| {
+            let p = PathBuf::from(&rec.file_path);
+            if let Ok(bytes) = fs::read(&p) {
+                let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+                rec.data_url = Some(format!("data:image/png;base64,{encoded}"));
+            }
+            rec
+        })
+        .collect()
+}

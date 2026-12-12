@@ -1,0 +1,135 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type {
+  CatalogModel,
+  ChatGenParams,
+  ChatMessage,
+  ChatStreamEvent,
+  Conversation,
+  DownloadEvent,
+  EphemeralTurn,
+  GeneratedImageRecord,
+  HardwareConfig,
+  HardwareSnapshot,
+  HfRepoFile,
+  HfSearchResult,
+  ImageGenRequest,
+  IsolationStatus,
+  LocalModel,
+  RuntimeStatus,
+  SafeEjectReport,
+  SetupOptions,
+  SetupProgressEvent,
+  SetupStatus,
+} from "../types/pare";
+
+export const api = {
+  getIsolationStatus: () => invoke<IsolationStatus>("get_isolation_status_cmd"),
+  getHardwareSnapshot: () => invoke<HardwareSnapshot>("get_hardware_snapshot_cmd"),
+  benchmarkDriveSpeed: () => invoke<number>("benchmark_drive_speed_cmd"),
+  getHardwareConfig: () => invoke<HardwareConfig>("get_hardware_config_cmd"),
+  saveHardwareConfig: (config: HardwareConfig) =>
+    invoke<HardwareSnapshot>("save_hardware_config_cmd", { config }),
+
+  listLocalModels: () => invoke<LocalModel[]>("list_local_models_cmd"),
+  deleteLocalModel: (modelPath: string, deleteMmproj: boolean, mmprojPath: string | null) =>
+    invoke<void>("delete_local_model_cmd", { modelPath, deleteMmproj, mmprojPath }),
+
+  getHfRecommendations: () => invoke<CatalogModel[]>("get_hf_recommendations_cmd"),
+  searchHfModels: (query: string, filterKind: string) =>
+    invoke<HfSearchResult[]>("search_hf_models_cmd", { query, filterKind }),
+  listHfRepoFiles: (repoId: string, isImageRepo: boolean) =>
+    invoke<HfRepoFile[]>("list_hf_repo_files_cmd", { repoId, isImageRepo }),
+  startHfDownload: (
+    params: {
+      downloadId: string;
+      repoId: string;
+      remotePath: string;
+      category: string;
+      mmprojRemotePath: string | null;
+    },
+    onEvent: (ev: DownloadEvent) => void
+  ) => {
+    const channel = new Channel<DownloadEvent>();
+    channel.onmessage = onEvent;
+    return invoke<string>("start_hf_download_cmd", {
+      ...params,
+      onEvent: channel,
+    });
+  },
+  cancelHfDownload: (downloadId: string) =>
+    invoke<boolean>("cancel_hf_download_cmd", { downloadId }),
+
+  getRuntimeStatus: () => invoke<RuntimeStatus>("get_runtime_status_cmd"),
+  startLlmModel: (modelPath: string) =>
+    invoke<RuntimeStatus>("start_llm_model_cmd", { modelPath }),
+  startSdModel: (modelPath: string) =>
+    invoke<RuntimeStatus>("start_sd_model_cmd", { modelPath }),
+  stopRuntime: () => invoke<void>("stop_runtime_cmd"),
+  getRuntimeLogs: () => invoke<string[]>("get_runtime_logs_cmd"),
+
+  listConversations: () => invoke<Conversation[]>("list_conversations_cmd"),
+  createConversation: (title?: string, modelId?: string, systemPrompt?: string) =>
+    invoke<Conversation>("create_conversation_cmd", {
+      title: title ?? null,
+      modelId: modelId ?? null,
+      systemPrompt: systemPrompt ?? null,
+    }),
+  deleteConversation: (conversationId: string) =>
+    invoke<void>("delete_conversation_cmd", { conversationId }),
+  getMessages: (conversationId: string) =>
+    invoke<ChatMessage[]>("get_messages_cmd", { conversationId }),
+  sendChatMessage: (
+    params: {
+      conversationId: string;
+      userText: string;
+      images: string[];
+      params: ChatGenParams;
+    },
+    onEvent: (ev: ChatStreamEvent) => void
+  ) => {
+    const channel = new Channel<ChatStreamEvent>();
+    channel.onmessage = onEvent;
+    return invoke<ChatMessage>("send_chat_message_cmd", {
+      ...params,
+      onEvent: channel,
+    });
+  },
+  sendIncognitoChatMessage: (
+    params: {
+      history: EphemeralTurn[];
+      params: ChatGenParams;
+    },
+    onEvent: (ev: ChatStreamEvent) => void
+  ) => {
+    const channel = new Channel<ChatStreamEvent>();
+    channel.onmessage = onEvent;
+    return invoke<ChatMessage>("send_incognito_chat_message_cmd", {
+      ...params,
+      onEvent: channel,
+    });
+  },
+  stopGeneration: () => invoke<void>("stop_generation_cmd"),
+
+  generateImage: (request: ImageGenRequest) =>
+    invoke<GeneratedImageRecord>("generate_image_cmd", { request }),
+  listGeneratedImages: () => invoke<GeneratedImageRecord[]>("list_generated_images_cmd"),
+  deleteGeneratedImage: (imageId: string) =>
+    invoke<void>("delete_generated_image_cmd", { imageId }),
+
+  safeEjectPrepare: (wipeCaches: boolean) =>
+    invoke<SafeEjectReport>("safe_eject_prepare_cmd", { wipeCaches }),
+  quitApp: () => invoke<void>("quit_app_cmd"),
+  getSetupStatus: () => invoke<SetupStatus>("get_setup_status_cmd"),
+  runFullSetup: (
+    options: SetupOptions,
+    onEvent: (ev: SetupProgressEvent) => void
+  ) => {
+    const channel = new Channel<SetupProgressEvent>();
+    channel.onmessage = onEvent;
+    return invoke<SetupStatus>("run_full_setup_cmd", {
+      options,
+      onEvent: channel,
+    });
+  },
+  cancelSetup: () => invoke<void>("cancel_setup_cmd"),
+};

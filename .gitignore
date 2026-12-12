@@ -1,0 +1,25 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+src-tauri/target/
+.venv/
+PARE.exe
+pare.exe
+
+# Heavy runtimes & local AI weights (keep .gitkeep)
+runtimes/
+models/**/*.gguf
+models/**/*.safetensors
+models/**/*.ckpt
+models/**/*.bin
+models/*.gguf
+
+# Portable runtime data & generated media
+.pare/
+outputs/
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+*.log
+.vscode

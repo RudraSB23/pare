@@ -1,0 +1,297 @@
+use crate::fit_engine::{assess_llm_fit, assess_sd_fit, FitAssessment};
+use crate::gguf::{infer_quant_from_filename, parse_gguf_header, GgufMetadata};
+use crate::hardware::{EffectiveHardware, HardwareConfig};
+use crate::portable::PortablePaths;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelKind {
+    Text,
+    Vision,
+    Image,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalModel {
+    pub id: String,
+    pub name: String,
+    pub filename: String,
+    pub path: String,
+    pub kind: ModelKind,
+    pub size_bytes: u64,
+    pub mmproj_path: Option<String>,
+    pub mmproj_filename: Option<String>,
+    pub mmproj_size_bytes: u64,
+    pub gguf: Option<GgufMetadata>,
+    pub quant: String,
+    pub fit: FitAssessment,
+}
+
+fn find_matching_mmproj(
+    stem: &str,
+    mmproj_map: &HashMap<String, (PathBuf, u64)>,
+) -> Option<(PathBuf, u64)> {
+    let stem_lower = stem.to_lowercase();
+    if let Some(exact) = mmproj_map.get(&stem_lower) {
+        return Some(exact.clone());
+    }
+    // Fuzzy match: look for an mmproj whose stem starts with or shares the base model prefix
+    let base_prefix = stem_lower
+        .split('-')
+        .take(3)
+        .collect::<Vec<_>>()
+        .join("-");
+    if !base_prefix.is_empty() {
+        for (k, v) in mmproj_map {
+            if k.contains(&base_prefix) || stem_lower.contains(k.trim_end_matches("-mmproj")) {
+                return Some(v.clone());
+            }
+        }
+    }
+    None
+}
+
+fn collect_mmproj_files(dir: &Path) -> HashMap<String, (PathBuf, u64)> {
+    let mut map = HashMap::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file()
+                && p.extension()
+                    .and_then(|s| s.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("gguf"))
+                    .unwrap_or(false)
+            {
+                let stem = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                map.insert(stem, (p, sz));
+            }
+        }
+    }
+    map
+}
+
+pub fn scan_local_models(
+    paths: &PortablePaths,
+    effective: &EffectiveHardware,
+    config: &HardwareConfig,
+) -> Vec<LocalModel> {
+    let mut results = Vec::new();
+    let mmproj_map = collect_mmproj_files(&paths.models_dir.join("mmproj"));
+
+    let llm_dirs = [
+        (paths.models_dir.join("vision"), ModelKind::Vision),
+        (paths.models_dir.join("text"), ModelKind::Text),
+        (paths.models_dir.clone(), ModelKind::Text),
+    ];
+
+    for (dir, default_kind) in llm_dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+            if !ext.eq_ignore_ascii_case("gguf") {
+                continue;
+            }
+            let filename = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            let lower = filename.to_lowercase();
+            // Skip mmproj or mtp sidecar files
+            if lower.contains("mmproj") || lower.contains("mtp") {
+                continue;
+            }
+
+            let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let gguf = parse_gguf_header(&p).ok();
+
+            if let Some(ref g) = gguf {
+                if g.is_mmproj {
+                    continue;
+                }
+            }
+
+            let mmproj = find_matching_mmproj(stem, &mmproj_map);
+            let (mmproj_path, mmproj_filename, mmproj_size_bytes) = match mmproj {
+                Some((mp, msz)) => (
+                    Some(mp.to_string_lossy().to_string()),
+                    mp.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()),
+                    msz,
+                ),
+                None => (None, None, 0),
+            };
+
+            let kind = if mmproj_path.is_some() || default_kind == ModelKind::Vision {
+                ModelKind::Vision
+            } else {
+                ModelKind::Text
+            };
+
+            let total_layers = gguf.as_ref().and_then(|g| g.block_count).unwrap_or(32);
+            let quant = gguf
+                .as_ref()
+                .map(|g| g.quant.clone())
+                .filter(|q| q != "UNKNOWN")
+                .or_else(|| infer_quant_from_filename(&filename))
+                .unwrap_or_else(|| "GGUF".to_string());
+
+            let display_name = gguf
+                .as_ref()
+                .and_then(|g| g.name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| stem.to_string());
+
+            let fit = assess_llm_fit(
+                size_bytes,
+                mmproj_size_bytes,
+                total_layers,
+                config.ctx_size,
+                &config.kv_cache_type,
+                effective,
+                config,
+            );
+
+            results.push(LocalModel {
+                id: p.to_string_lossy().to_string(),
+                name: display_name,
+                filename,
+                path: p.to_string_lossy().to_string(),
+                kind,
+                size_bytes,
+                mmproj_path,
+                mmproj_filename,
+                mmproj_size_bytes,
+                gguf,
+                quant,
+                fit,
+            });
+        }
+    }
+
+    // Scan Image generation models (models/image/)
+    let image_dir = paths.models_dir.join("image");
+    if let Ok(entries) = fs::read_dir(&image_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ext = p
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if !["gguf", "safetensors", "ckpt"].contains(&ext.as_str()) {
+                continue;
+            }
+            let filename = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(&filename);
+            let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let gguf = if ext == "gguf" {
+                parse_gguf_header(&p).ok()
+            } else {
+                None
+            };
+            let quant = gguf
+                .as_ref()
+                .map(|g| g.quant.clone())
+                .or_else(|| infer_quant_from_filename(&filename))
+                .unwrap_or_else(|| ext.to_uppercase());
+            let fit = assess_sd_fit(size_bytes, effective);
+
+            results.push(LocalModel {
+                id: p.to_string_lossy().to_string(),
+                name: stem.to_string(),
+                filename,
+                path: p.to_string_lossy().to_string(),
+                kind: ModelKind::Image,
+                size_bytes,
+                mmproj_path: None,
+                mmproj_filename: None,
+                mmproj_size_bytes: 0,
+                gguf,
+                quant,
+                fit,
+            });
+        }
+    }
+
+    results.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    results
+}
+
+pub fn delete_local_model_files(
+    paths: &PortablePaths,
+    model_path: &str,
+    delete_mmproj: bool,
+    mmproj_path: Option<&str>,
+) -> Result<(), String> {
+    let target = PathBuf::from(model_path);
+    let canon_models = fs::canonicalize(&paths.models_dir).unwrap_or(paths.models_dir.clone());
+    let canon_target = fs::canonicalize(&target)
+        .map_err(|e| format!("Model file not found: {e}"))?;
+    if !canon_target.starts_with(&canon_models) {
+        return Err("Refusing to delete file outside models directory".to_string());
+    }
+    fs::remove_file(&canon_target).map_err(|e| format!("Failed to delete model: {e}"))?;
+
+    if delete_mmproj {
+        if let Some(mm) = mmproj_path {
+            let mm_buf = PathBuf::from(mm);
+            if let Ok(canon_mm) = fs::canonicalize(&mm_buf) {
+                if canon_mm.starts_with(&canon_models) {
+                    let _ = fs::remove_file(&canon_mm);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hardware::{detect_hardware, resolve_effective_hardware};
+
+    #[test]
+    fn scans_workspace_models_and_detects_hardware() {
+        let root = PathBuf::from("d:/PROJECTS/pendrive-ai");
+        if !root.join("runtimes").is_dir() {
+            return;
+        }
+        let paths = PortablePaths::from_root(root);
+        let det = detect_hardware(&paths, None);
+        assert!(det.cuda_runtime_available);
+        assert!(det.cpu_runtime_available);
+        assert!(det.sd_runtime_available);
+
+        let cfg = HardwareConfig::default();
+        let eff = resolve_effective_hardware(&det, &cfg);
+        let models = scan_local_models(&paths, &eff, &cfg);
+        if Path::new("d:/PROJECTS/pendrive-ai/models/vision/gemma-4-E4B-uncensored-HauhauCS.gguf").exists() {
+            let gemma = models.iter().find(|m| m.filename.contains("gemma-4")).expect("gemma-4 found");
+            assert_eq!(gemma.kind, ModelKind::Vision);
+            assert!(gemma.mmproj_path.is_some());
+        }
+    }
+}
