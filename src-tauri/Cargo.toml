@@ -3,6 +3,7 @@ name = "pare"
 version = "1.0.0"
 description = "PARE — Pendrive AI Runtime Engine"
 authors = ["PARE Contributors"]
+license = "MIT"
 edition = "2021"
 
 [lib]

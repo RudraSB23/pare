@@ -6,6 +6,7 @@ PARE is a self-contained native desktop application built with Rust, Tauri v2[^1
 
 [![CI](https://github.com/RudraSB23/pare/actions/workflows/ci.yml/badge.svg)](https://github.com/RudraSB23/pare/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/RudraSB23/pare)](https://github.com/RudraSB23/pare/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ---
 
@@ -17,6 +18,7 @@ PARE is a self-contained native desktop application built with Rust, Tauri v2[^1
 - [Zero-trace isolation](#-zero-trace-isolation)
 - [Build and release](#-build-and-release)
 - [Troubleshooting](#-troubleshooting)
+- [License](#-license)
 - [References](#-references)
 
 ---
@@ -54,7 +56,7 @@ pnpm tauri dev
 
 ---
 
-## 🏗️ Architecture
+## 🧱 Architecture
 
 ### System overview
 
@@ -263,7 +265,7 @@ stateDiagram-v2
 
 ---
 
-## 🛡️ Zero-trace isolation
+## 🔒 Zero-trace isolation
 
 ### Environment redirection
 
@@ -383,6 +385,12 @@ git push origin v1.0.0
 | `503 Loading model` on chat send | Model still warming up on slow USB storage | Wait for the header indicator to change from **Loading** to **Ready** |
 | First-run setup fails to find CPU/CUDA binaries | Upstream `llama.cpp` `/releases/latest` points to tag-only asset | Use `v1.0.0+` where [`setup.rs`](src-tauri/src/setup.rs) scans `/releases?per_page=10` |
 | NVIDIA GPU missing or slow CPU fallback | Missing `llama-cuda` DLLs or driver older than CUDA 12.4 | Re-run **Setup & AI Engines** and update NVIDIA GeForce/Studio drivers |
+
+---
+
+## 📜 License
+
+PARE is open-source software licensed under the [MIT License](LICENSE).
 
 ---
 
