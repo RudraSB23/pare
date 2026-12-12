@@ -1,5 +1,8 @@
 # PARE — Pendrive AI Runtime Engine
 
+[![CI](https://github.com/RudraSB23/pare/actions/workflows/ci.yml/badge.svg)](https://github.com/RudraSB23/pare/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/RudraSB23/pare)](https://github.com/RudraSB23/pare/releases)
+
 **Plug a USB drive into any PC. Run private multimodal LLMs & Stable Diffusion on the host’s GPU. Unplug and leave zero trace.**
 
 PARE is a portable desktop AI runtime engine built with **Rust**, **Tauri v2**, **React**, **TypeScript**, and **Tailwind CSS**. It evolved from a single Windows batch launcher ([v1.bat](v1.bat)) into a full-featured native application that keeps models, inference binaries, chat history, generated images, and runtime caches self-contained on a portable drive.

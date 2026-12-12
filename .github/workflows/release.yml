@@ -1,0 +1,121 @@
+name: Release Portable Binary
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag to publish (e.g. v1.0.0)
+        required: true
+        default: v1.0.0
+        type: string
+      prerelease:
+        description: Mark release as a pre-release
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build & Publish Windows Portable Binary
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ inputs.version }}".Trim()
+            $pre = if ("${{ inputs.prerelease }}" -eq "true") { "true" } else { "false" }
+          } else {
+            $tag = "${{ github.ref_name }}".Trim()
+            $pre = if ($tag -like "*-*") { "true" } else { "false" }
+          }
+
+          if (-not $tag.StartsWith("v")) {
+            Write-Error "Release tag must start with 'v' (got '$tag')."
+            exit 1
+          }
+
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "prerelease=$pre" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend assets
+        run: pnpm run build
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build standalone Windows portable binary
+        run: cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml
+
+      - name: Package portable release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+          New-Item -ItemType Directory -Force -Path "release-stage" | Out-Null
+
+          Copy-Item -Path "src-tauri/target/release/pare.exe" -Destination "release-assets/PARE.exe" -Force
+          Copy-Item -Path "src-tauri/target/release/pare.exe" -Destination "release-stage/PARE.exe" -Force
+          Copy-Item -Path "README.md" -Destination "release-stage/README.md" -Force
+
+          Compress-Archive -Path "release-stage/*" -DestinationPath "release-assets/PARE-windows-x64-portable.zip" -Force
+
+          $exeHash = (Get-FileHash -Path "release-assets/PARE.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipHash = (Get-FileHash -Path "release-assets/PARE-windows-x64-portable.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            "$exeHash  PARE.exe"
+            "$zipHash  PARE-windows-x64-portable.zip"
+          ) | Set-Content -Path "release-assets/SHA256SUMS.txt" -Encoding utf8
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: PARE ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          body: |
+            ### Quick Start (Portable Zero-Trace Setup)
+            1. Download **`PARE.exe`** (or extract `PARE-windows-x64-portable.zip`) and place it onto any USB pendrive or local folder.
+            2. Launch **`PARE.exe`** — on first run, the **Setup Wizard** automatically downloads the local AI engines (`llama-cpu`, `llama-cuda`, `sd-cuda`) and an optional starter model directly onto the drive.
+            3. Verify file integrity using `SHA256SUMS.txt`.
+          files: |
+            release-assets/PARE.exe
+            release-assets/PARE-windows-x64-portable.zip
+            release-assets/SHA256SUMS.txt
