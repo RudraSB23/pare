@@ -1,4 +1,5 @@
 import {
+  Brain,
   CheckCircle,
   CircleNotch,
   Detective,
@@ -67,6 +68,7 @@ export function ChatView() {
   const newConversation = usePareStore((s) => s.newConversation);
   const removeConversation = usePareStore((s) => s.removeConversation);
   const sendMessage = usePareStore((s) => s.sendMessage);
+  const retryLastMessage = usePareStore((s) => s.retryLastMessage);
   const stopChat = usePareStore((s) => s.stopChat);
   const startLlm = usePareStore((s) => s.startLlm);
   const openModelsDiscover = usePareStore((s) => s.openModelsDiscover);
@@ -173,52 +175,55 @@ export function ChatView() {
 
   return (
     <div className="flex h-full min-h-0">
-      {/* Left Conversation History */}
-      <aside className="w-60 shrink-0 bg-[#0D0F13] border-r border-[#232730] flex flex-col">
+      {/* Left Conversation Drawer */}
+      <aside className="w-[248px] shrink-0 bg-[var(--bg-panel)] border-r border-[var(--border-subtle)] flex flex-col">
         {incognito ? (
-          <div className="p-3 space-y-3">
-            <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-mono font-semibold text-amber-300">
+          <div className="p-3.5 space-y-3">
+            <div className="p-3.5 rounded-xl bg-[var(--ochre-soft)] border border-[var(--ochre-border)] space-y-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ochre-text)]">
                 <Detective size={15} weight="fill" />
-                PRIVATE MODE ON
+                Private mode active
               </div>
-              <p className="text-[11px] text-[#C7CDD6] leading-relaxed">
-                Nothing you chat here is saved to your USB drive or this PC. It
-                lives only in memory until you clear or close.
+              <p className="text-[11.5px] text-[var(--text-primary)] leading-relaxed">
+                Chats stay purely in RAM. Nothing is saved to your USB drive or
+                this computer.
               </p>
             </div>
             <button
               onClick={burnIncognitoSession}
-              className="w-full h-8 rounded-md bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-xs font-medium text-red-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full h-9 rounded-lg bg-[var(--danger-soft)] hover:bg-[rgba(224,90,90,0.24)] border border-[var(--danger-border)] text-xs font-medium text-[var(--danger-text)] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
               <Flame size={14} weight="fill" />
-              Clear Chat Now
+              Clear chat now
             </button>
           </div>
         ) : (
           <>
-            <div className="p-3 border-b border-[#232730] space-y-2">
+            <div className="p-3 border-b border-[var(--border-subtle)] space-y-2">
               <button
                 onClick={newConversation}
-                className="w-full h-8 rounded-md bg-[#181B21] hover:bg-[#20242C] border border-[#2A303C] text-xs font-medium text-[#E4E7EC] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                className="w-full h-9 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-default)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
-                <Plus size={14} weight="bold" className="text-emerald-400" />
-                New Chat
+                <Plus size={14} weight="bold" className="text-[var(--accent)]" />
+                New chat
               </button>
               <button
                 onClick={toggleIncognito}
-                className="w-full h-8 rounded-md bg-amber-500/10 hover:bg-amber-500/18 border border-amber-500/30 text-xs font-medium text-amber-200 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                className="w-full h-8 rounded-lg bg-[var(--ochre-soft)] hover:bg-[rgba(217,164,65,0.22)] border border-[var(--ochre-border)] text-xs font-medium text-[var(--ochre-text)] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Detective size={14} weight="fill" />
-                Incognito Chat
+                Incognito chat
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+            <div className="px-3 pt-3 pb-1 text-[11px] font-medium text-[var(--text-muted)]">
+              Saved on USB
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-1">
               {conversations.length === 0 ? (
-                <div className="px-2 py-6 text-center text-[11px] text-[#6B7280]">
-                  Your chats stay saved on your USB drive — nothing is stored on
-                  this PC.
+                <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)] leading-relaxed">
+                  Conversations stay stored on your USB drive — zero host trace.
                 </div>
               ) : (
                 conversations.map((conv) => {
@@ -226,20 +231,27 @@ export function ChatView() {
                   return (
                     <div
                       key={conv.id}
-                      onClick={() => selectConversation(conv.id)}
-                      className={`group px-2.5 py-2 rounded-md text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      className={`group rounded-lg text-xs flex items-center justify-between gap-1 px-1.5 py-1 transition-colors border ${
                         active
-                          ? "bg-emerald-500/12 text-emerald-200 border border-emerald-500/25"
-                          : "text-[#9CA3AF] hover:text-white hover:bg-[#161920] border border-transparent"
+                          ? "bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--accent-border)] font-medium"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card)]/60 border-transparent"
                       }`}
                     >
-                      <span className="truncate">{conv.title}</span>
                       <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeConversation(conv.id);
-                        }}
-                        className="opacity-0 group-hover:opacity-100 text-[#6B7280] hover:text-red-400 cursor-pointer shrink-0"
+                        type="button"
+                        onClick={() => selectConversation(conv.id)}
+                        className="flex-1 min-w-0 flex items-center gap-2 px-1.5 py-1 text-left cursor-pointer rounded"
+                      >
+                        {active && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+                        )}
+                        <span className="truncate">{conv.title}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeConversation(conv.id)}
+                        aria-label={`Delete ${conv.title}`}
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-[var(--text-muted)] hover:text-[var(--danger-text)] cursor-pointer shrink-0 p-1 rounded"
                         title="Delete chat"
                       >
                         <Trash size={13} />
@@ -254,27 +266,27 @@ export function ChatView() {
       </aside>
 
       {/* Main Chat Canvas */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#0A0B0D]">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--bg-canvas)]">
         {incognito && (
-          <div className="shrink-0 px-4 py-2 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 text-amber-200 font-mono text-[11px]">
-              <Detective size={14} weight="fill" className="text-amber-300 shrink-0" />
+          <div className="shrink-0 px-5 py-2 bg-[var(--ochre-soft)] border-b border-[var(--ochre-border)] flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-[var(--ochre-text)]">
+              <Detective size={15} weight="fill" className="shrink-0" />
               <span>
-                PRIVATE MODE — Temporary memory only. Nothing is written to your
-                USB or this computer.
+                Private Mode — Temporary RAM only. Nothing is written to your USB
+                or this computer.
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 onClick={burnIncognitoSession}
-                className="px-2 py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-[11px] font-mono inline-flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1 rounded-md bg-[var(--danger-soft)] hover:bg-[rgba(224,90,90,0.24)] border border-[var(--danger-border)] text-[var(--danger-text)] text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <Flame size={12} weight="fill" />
                 Clear Now
               </button>
               <button
                 onClick={toggleIncognito}
-                className="px-2 py-1 rounded bg-[#181B21] hover:bg-[#222630] border border-[#2B313E] text-[#E4E7EC] text-[11px] font-mono cursor-pointer"
+                className="px-2.5 py-1 rounded-md bg-[var(--bg-card)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-default)] text-[var(--text-primary)] text-xs cursor-pointer transition-colors"
               >
                 Turn Off
               </button>
@@ -283,19 +295,20 @@ export function ChatView() {
         )}
 
         {isEngineLoading && messages.length > 0 && (
-          <div className="shrink-0 bg-[#13161D] border-b border-amber-500/25">
-            <div className="px-4 py-2 flex items-center gap-2 text-xs font-mono text-amber-200">
-              <CircleNotch size={14} className="animate-spin text-amber-400 shrink-0" />
+          <div className="shrink-0 bg-[var(--bg-panel)] border-b border-[var(--ochre-border)]">
+            <div className="px-5 py-2 flex items-center gap-2 text-xs text-[var(--ochre-text)]">
+              <CircleNotch size={14} className="animate-spin shrink-0" />
               <span>
                 Loading {runtime.model_name ?? "AI model"} into memory...
               </span>
             </div>
-            <div className="h-[2px] w-full bg-[#1C212B] overflow-hidden">
-              <div className="h-full bg-amber-400 pare-progress-indeterminate" />
+            <div className="h-[2px] w-full bg-[var(--bg-canvas)] overflow-hidden">
+              <div className="h-full bg-[var(--ochre)] pare-progress-indeterminate" />
             </div>
           </div>
         )}
 
+        {/* Scrollable Message & Empty-State Column */}
         <div
           ref={scrollRef}
           onDragOver={(e) => e.preventDefault()}
@@ -305,322 +318,296 @@ export function ChatView() {
               handleFiles(e.dataTransfer.files);
             }
           }}
-          className="flex-1 overflow-y-auto px-6 py-5 space-y-4"
+          className="flex-1 overflow-y-auto px-6 py-6"
         >
-          {bootstrapping && messages.length === 0 && !llmReady ? (
-            <div className="h-full flex items-center justify-center">
-              <div className="max-w-md w-full bg-[#111317] border border-[#232730] rounded-xl p-6 space-y-4">
-                <div className="flex items-center gap-3">
-                  <CircleNotch
-                    size={22}
-                    className="animate-spin text-emerald-400 shrink-0"
-                  />
-                  <div>
-                    <div className="text-xs font-mono text-emerald-400 uppercase tracking-wider">
-                      Starting Up
-                    </div>
-                    <h2 className="text-sm font-semibold text-[#F3F4F6]">
-                      Checking your USB drive and computer specs...
-                    </h2>
-                  </div>
-                </div>
-
-                <div className="space-y-2 pt-1 text-xs font-mono">
-                  {[
-                    { key: "isolation", label: "Setting up private USB folder" },
-                    { key: "hardware", label: "Checking GPU & memory" },
-                    { key: "models", label: "Finding AI models on drive" },
-                    { key: "sessions", label: "Loading saved chats" },
-                  ].map((item) => {
-                    const done =
-                      bootstrapStatus[item.key as keyof typeof bootstrapStatus];
-                    return (
-                      <div
-                        key={item.key}
-                        className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#0D0F13] border border-[#1E222B]"
-                      >
-                        <span
-                          className={done ? "text-[#E4E7EC]" : "text-[#8A94A6]"}
-                        >
-                          {item.label}
-                        </span>
-                        {done ? (
-                          <CheckCircle
-                            size={15}
-                            weight="fill"
-                            className="text-emerald-400 shrink-0"
-                          />
-                        ) : (
-                          <CircleNotch
-                            size={14}
-                            className="animate-spin text-emerald-400 shrink-0"
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          ) : isEngineLoading && messages.length === 0 ? (
-            <div className="h-full flex items-center justify-center">
-              <div className="max-w-lg w-full bg-[#111317] border border-amber-500/30 rounded-xl p-6 space-y-4">
-                <div className="flex items-center gap-3">
-                  <CircleNotch
-                    size={22}
-                    className="animate-spin text-amber-400 shrink-0"
-                  />
-                  <div>
-                    <div className="text-xs font-mono text-amber-300 uppercase tracking-wider">
-                      Loading AI into Memory
-                    </div>
-                    <div className="text-sm font-semibold text-[#F3F4F6]">
-                      {runtime.model_name ?? "Getting your model ready..."}
+          <div className="max-w-[780px] mx-auto w-full h-full flex flex-col">
+            {bootstrapping && messages.length === 0 && !llmReady ? (
+              <div className="my-auto py-8 flex items-center justify-center">
+                <div className="max-w-md w-full bg-[var(--bg-panel)] border border-[var(--border-default)] rounded-2xl p-6 space-y-4 shadow-[var(--shadow-elevated)]">
+                  <div className="flex items-center gap-3">
+                    <CircleNotch
+                      size={22}
+                      className="animate-spin text-[var(--spruce)] shrink-0"
+                    />
+                    <div>
+                      <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                        Starting up PARE
+                      </h2>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        Checking your USB drive and computer specs...
+                      </p>
                     </div>
                   </div>
-                </div>
 
-                <div className="text-xs font-mono text-[#9CA3AF] flex flex-wrap gap-3">
-                  {runtime.backend_used !== "none" && (
-                    <span>RUNNING ON: {runtime.backend_used}</span>
-                  )}
-                  {runtime.ngl_used !== null && (
-                    <span>GPU LAYERS: {runtime.ngl_used}</span>
-                  )}
-                  {runtime.ctx_size !== null && (
-                    <span>MEMORY WINDOW: {runtime.ctx_size}</span>
-                  )}
-                </div>
-
-                {recentLogs.length > 0 && (
-                  <div className="bg-[#08090B] border border-[#20242E] rounded-lg p-3 font-mono text-[11px] text-[#8A94A6] space-y-1 max-h-32 overflow-y-auto">
-                    {recentLogs.map((line, i) => (
-                      <div key={i} className="truncate">
-                        {line}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <p className="text-[11px] text-[#8A94A6]">
-                  Large AI models stored on a USB drive can take 10–45 seconds to
-                  load. Chatting unlocks automatically as soon as it’s ready.
-                </p>
-              </div>
-            </div>
-          ) : !llmReady && messages.length === 0 ? (
-            <div className="h-full flex items-center justify-center">
-              <div className="max-w-lg w-full bg-[#111317] border border-[#232730] rounded-xl p-6 space-y-4">
-                <div className="space-y-1">
-                  <div className="text-xs font-mono text-emerald-400 uppercase tracking-wider">
-                    Private Offline AI
-                  </div>
-                  <h2 className="text-lg font-semibold text-[#F3F4F6]">
-                    Pick an AI model on your drive to start chatting
-                  </h2>
-                  <p className="text-xs text-[#9CA3AF] leading-relaxed">
-                    Runs directly on this computer’s hardware without installing
-                    anything or leaving files behind.
-                  </p>
-                </div>
-
-                {llmModels.length > 0 ? (
-                  <div className="space-y-3">
-                    <div className="space-y-2">
-                      {llmModels.map((m) => (
+                  <div className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] text-xs">
+                    {[
+                      { key: "isolation", label: "Setting up private USB folder" },
+                      { key: "hardware", label: "Checking GPU & memory" },
+                      { key: "models", label: "Finding AI models on drive" },
+                      { key: "sessions", label: "Loading saved chats" },
+                    ].map((item) => {
+                      const done =
+                        bootstrapStatus[item.key as keyof typeof bootstrapStatus];
+                      return (
                         <div
-                          key={m.path}
-                          className="p-3 rounded-lg bg-[#161920] border border-[#252A35] flex items-center justify-between gap-3"
+                          key={item.key}
+                          className="flex items-center justify-between px-3.5 py-2.5"
                         >
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-semibold text-[#F3F4F6] truncate">
-                                {m.name}
-                              </span>
-                              {m.kind === "vision" && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300 text-[10px] font-mono">
-                                  <Eye size={11} /> SEES IMAGES
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 text-[11px] font-mono text-[#8A94A6]">
-                              <span>{formatBytes(m.size_bytes + m.mmproj_size_bytes)}</span>
-                              <FitBadge fit={m.fit} compact />
-                            </div>
-                          </div>
-
-                          <button
-                            onClick={() => startLlm(m.path)}
-                            disabled={runtimeLoading}
-                            className="shrink-0 h-8 px-3 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#07100C] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          <span
+                            className={
+                              done
+                                ? "text-[var(--text-primary)]"
+                                : "text-[var(--text-secondary)]"
+                            }
                           >
-                            <Play size={13} weight="fill" />
-                            Start
-                          </button>
+                            {item.label}
+                          </span>
+                          {done ? (
+                            <CheckCircle
+                              size={15}
+                              weight="fill"
+                              className="text-[var(--spruce)] shrink-0"
+                            />
+                          ) : (
+                            <CircleNotch
+                              size={14}
+                              className="animate-spin text-[var(--accent)] shrink-0"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            ) : isEngineLoading && messages.length === 0 ? (
+              <div className="my-auto py-8 flex items-center justify-center">
+                <div className="max-w-lg w-full bg-[var(--bg-panel)] border border-[var(--ochre-border)] rounded-2xl p-6 space-y-4 shadow-[var(--shadow-elevated)]">
+                  <div className="flex items-center gap-3">
+                    <CircleNotch
+                      size={22}
+                      className="animate-spin text-[var(--ochre)] shrink-0"
+                    />
+                    <div>
+                      <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                        Loading {runtime.model_name ?? "AI model"}
+                      </h2>
+                      <p className="text-xs text-[var(--ochre-text)]">
+                        Preparing weights in memory — chatting unlocks automatically
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="text-xs font-mono tabular-nums text-[var(--text-secondary)] flex flex-wrap gap-3">
+                    {runtime.backend_used !== "none" && (
+                      <span>Engine: {runtime.backend_used}</span>
+                    )}
+                    {runtime.ngl_used !== null && (
+                      <span>GPU layers: {runtime.ngl_used}</span>
+                    )}
+                    {runtime.ctx_size !== null && (
+                      <span>Context: {runtime.ctx_size}</span>
+                    )}
+                  </div>
+
+                  {recentLogs.length > 0 && (
+                    <div className="bg-[var(--bg-code)] border border-[var(--border-subtle)] rounded-xl p-3 font-mono text-[11px] text-[var(--text-secondary)] space-y-1 max-h-32 overflow-y-auto">
+                      {recentLogs.map((line, i) => (
+                        <div key={i} className="truncate">
+                          {line}
                         </div>
                       ))}
                     </div>
+                  )}
 
+                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                    Large models read from a USB drive can take 10–45 seconds on
+                    first warm-up.
+                  </p>
+                </div>
+              </div>
+            ) : !llmReady && messages.length === 0 ? (
+              <div className="my-auto py-8 flex items-center justify-center">
+                <div className="max-w-lg w-full bg-[var(--bg-panel)] border border-[var(--border-default)] rounded-2xl p-6 space-y-5 shadow-[var(--shadow-elevated)]">
+                  <div className="space-y-1.5">
+                    <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+                      Pick an AI model on your drive to start chatting
+                    </h2>
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      Runs directly on this computer’s hardware without installing
+                      software or leaving files behind.
+                    </p>
+                  </div>
+
+                  {llmModels.length > 0 ? (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] divide-y divide-[var(--border-subtle)] overflow-hidden">
+                        {llmModels.map((m) => (
+                          <div
+                            key={m.path}
+                            className="p-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-card)]/60 transition-colors"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                                  {m.name}
+                                </span>
+                                {m.kind === "vision" && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--spruce-soft)] border border-[var(--spruce-border)] text-[var(--spruce-text)] text-[11px] font-medium">
+                                    <Eye size={11} /> Vision
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2.5 text-xs">
+                                <span className="font-mono tabular-nums text-[var(--text-muted)]">
+                                  {formatBytes(m.size_bytes + m.mmproj_size_bytes)}
+                                </span>
+                                <FitBadge fit={m.fit} compact />
+                              </div>
+                            </div>
+
+                            <button
+                              onClick={() => startLlm(m.path)}
+                              disabled={runtimeLoading}
+                              className="shrink-0 h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                            >
+                              <Play size={13} weight="fill" />
+                              Start
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      <button
+                        onClick={openModelsDiscover}
+                        className="w-full h-9 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-default)] text-xs font-medium text-[var(--accent-text)] cursor-pointer transition-colors"
+                      >
+                        Download more models from Hugging Face
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       onClick={openModelsDiscover}
-                      className="w-full h-8 rounded-md bg-[#181B21] hover:bg-[#222732] border border-[#2C3444] text-xs font-medium text-emerald-300 cursor-pointer"
+                      className="px-4 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold cursor-pointer transition-colors"
                     >
-                      Download More Models from Hugging Face
+                      Download models from Hugging Face
                     </button>
-                  </div>
-                ) : (
-                  <button
-                    onClick={openModelsDiscover}
-                    className="px-4 py-2 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#07100C] text-xs font-semibold cursor-pointer"
-                  >
-                    Download Models from Hugging Face
-                  </button>
+                  )}
+                </div>
+              </div>
+            ) : messages.length === 0 && !isGenerating ? (
+              <div className="my-auto py-8 flex items-center justify-center text-center">
+                <div className="space-y-2 max-w-md">
+                  <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                    {runtime.model_name} is ready
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {runtime.is_vision
+                      ? "Ask anything, paste screenshots (Ctrl+V), drop text/code files, or turn on Web Auto below."
+                      : "Ask anything, paste or drop text/code files, or turn on Web Auto below."}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4 pb-2">
+                {messages.map((m, idx) => {
+                  const isLastAssistant =
+                    !isGenerating &&
+                    m.role === "assistant" &&
+                    idx === messages.length - 1;
+                  return (
+                    <MessageBubble
+                      key={m.id}
+                      role={m.role}
+                      content={m.content}
+                      reasoning={m.reasoning}
+                      images={m.images}
+                      tokensPerSec={m.tokens_per_sec}
+                      completionTokens={m.completion_tokens}
+                      sources={lastMessageSources[m.id] ?? []}
+                      onRetry={
+                        isLastAssistant && llmReady ? retryLastMessage : undefined
+                      }
+                    />
+                  );
+                })}
+
+                {isGenerating && (
+                  <MessageBubble
+                    role="assistant"
+                    content={streamingText}
+                    reasoning={streamingReasoning || null}
+                    tokensPerSec={liveTps}
+                    toolStatus={liveToolStatus}
+                    sources={liveSources}
+                    isStreaming
+                  />
                 )}
               </div>
-            </div>
-          ) : messages.length === 0 && !isGenerating ? (
-            <div className="h-full flex items-center justify-center text-center">
-              <div className="space-y-2 max-w-md">
-                <div className="text-sm font-semibold text-[#F3F4F6]">
-                  {runtime.model_name} is ready
-                </div>
-                <p className="text-xs text-[#8A94A6]">
-                  {runtime.is_vision
-                    ? "Paste screenshots (Ctrl+V), drop files or images, or turn on Web Search below."
-                    : "Ask anything, paste or drop text/code files, or turn on Web Search below."}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <>
-              {messages.map((m) => (
-                <MessageBubble
-                  key={m.id}
-                  role={m.role}
-                  content={m.content}
-                  reasoning={m.reasoning}
-                  images={m.images}
-                  tokensPerSec={m.tokens_per_sec}
-                  completionTokens={m.completion_tokens}
-                  sources={lastMessageSources[m.id] ?? []}
-                />
-              ))}
-
-              {isGenerating && (
-                <MessageBubble
-                  role="assistant"
-                  content={streamingText}
-                  reasoning={streamingReasoning || null}
-                  tokensPerSec={liveTps}
-                  toolStatus={liveToolStatus}
-                  sources={liveSources}
-                  isStreaming
-                />
-              )}
-            </>
-          )}
+            )}
+          </div>
         </div>
 
-        {/* Composer */}
-        <div className="shrink-0 border-t border-[#232730] bg-[#111317] p-3 space-y-2">
-          {(attachedImages.length > 0 || attachedFiles.length > 0) && (
-            <div className="space-y-2 px-1">
-              {attachedImages.length > 0 && !runtime.is_vision && (
-                <div className="text-[11px] text-amber-300 font-mono">
-                  Note: The currently loaded model is text-only. Switch to a
-                  “SEES IMAGES” model to analyze images.
+        {/* Unified Floating Composer Card */}
+        <div className="shrink-0 px-6 pb-4 pt-2 bg-[var(--bg-canvas)]">
+          <div className="max-w-[780px] mx-auto w-full rounded-2xl bg-[var(--bg-card)] border border-[var(--border-default)] focus-within:border-[var(--accent-border)] shadow-[0_10px_28px_-14px_rgba(0,0,0,0.6)] transition-colors">
+            {(attachedImages.length > 0 || attachedFiles.length > 0) && (
+              <div className="px-3.5 pt-3 pb-1 space-y-2 border-b border-[var(--border-subtle)]">
+                {attachedImages.length > 0 && !runtime.is_vision && (
+                  <div className="text-xs text-[var(--ochre-text)]">
+                    Note: The currently loaded model is text-only. Switch to a
+                    Vision model to analyze images.
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2 items-center pb-2">
+                  {attachedImages.map((src, i) => (
+                    <div key={`img-${i}`} className="relative group">
+                      <img
+                        src={src}
+                        alt="Pasted preview"
+                        className="h-14 w-14 object-cover rounded-lg border border-[var(--border-default)]"
+                      />
+                      <button
+                        onClick={() =>
+                          setAttachedImages((prev) =>
+                            prev.filter((_, idx) => idx !== i)
+                          )
+                        }
+                        aria-label="Remove attached image"
+                        className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[var(--danger)] text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <X size={10} weight="bold" />
+                      </button>
+                    </div>
+                  ))}
+
+                  {attachedFiles.map((f, i) => (
+                    <div
+                      key={`file-${i}`}
+                      className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-default)] text-xs font-mono text-[var(--text-primary)]"
+                    >
+                      <FileText size={14} className="text-[var(--spruce)] shrink-0" />
+                      <span className="max-w-[180px] truncate">{f.name}</span>
+                      <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                        {formatBytes(f.size)}
+                      </span>
+                      <button
+                        onClick={() =>
+                          setAttachedFiles((prev) =>
+                            prev.filter((_, idx) => idx !== i)
+                          )
+                        }
+                        aria-label={`Remove ${f.name}`}
+                        className="text-[var(--text-muted)] hover:text-[var(--danger-text)] cursor-pointer"
+                      >
+                        <X size={12} weight="bold" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              )}
-
-              <div className="flex flex-wrap gap-2 items-center">
-                {attachedImages.map((src, i) => (
-                  <div key={`img-${i}`} className="relative group">
-                    <img
-                      src={src}
-                      alt="Pasted preview"
-                      className="h-14 w-14 object-cover rounded-md border border-[#2C3342]"
-                    />
-                    <button
-                      onClick={() =>
-                        setAttachedImages((prev) =>
-                          prev.filter((_, idx) => idx !== i)
-                        )
-                      }
-                      className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-red-500 text-white flex items-center justify-center cursor-pointer"
-                    >
-                      <X size={10} weight="bold" />
-                    </button>
-                  </div>
-                ))}
-
-                {attachedFiles.map((f, i) => (
-                  <div
-                    key={`file-${i}`}
-                    className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-[#181B21] border border-[#2A3242] text-xs font-mono text-[#E4E7EC]"
-                  >
-                    <FileText size={14} className="text-emerald-400 shrink-0" />
-                    <span className="max-w-[180px] truncate">{f.name}</span>
-                    <span className="text-[10px] text-[#6B7280]">
-                      {formatBytes(f.size)}
-                    </span>
-                    <button
-                      onClick={() =>
-                        setAttachedFiles((prev) =>
-                          prev.filter((_, idx) => idx !== i)
-                        )
-                      }
-                      className="text-[#8A94A6] hover:text-red-400 cursor-pointer"
-                    >
-                      <X size={12} weight="bold" />
-                    </button>
-                  </div>
-                ))}
               </div>
-            </div>
-          )}
-
-          <div className="flex items-end gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,.txt,.md,.json,.csv,.py,.js,.jsx,.ts,.tsx,.rs,.html,.css,.xml,.yaml,.yml,.toml,.log,.sql,.sh,.bat,.c,.cpp,.h,.java,.go"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                handleFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
-
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              disabled={!llmReady}
-              title="Attach image or text/code file (or paste directly with Ctrl+V)"
-              className="h-10 w-10 shrink-0 rounded-lg bg-[#181B21] hover:bg-[#21252E] border border-[#2A303C] disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center text-[#C9D1D9] cursor-pointer"
-            >
-              <Paperclip size={18} />
-            </button>
-
-            <button
-              onClick={() =>
-                setChatParams({ web_search: !chatParams.web_search })
-              }
-              title={
-                chatParams.web_search
-                  ? "Web Auto is ON: searches online only when needed for live info or links"
-                  : "Web is OFF: strictly offline answers using only the local AI"
-              }
-              className={`h-10 px-2.5 shrink-0 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                chatParams.web_search
-                  ? "bg-sky-500/15 border-sky-500/40 text-sky-300"
-                  : "bg-[#181B21] border-[#2A303C] text-[#9CA3AF] hover:text-white"
-              }`}
-            >
-              <Globe size={16} weight={chatParams.web_search ? "fill" : "regular"} />
-              <span className="hidden md:inline">
-                {chatParams.web_search ? "Web: Auto" : "Offline"}
-              </span>
-            </button>
+            )}
 
             <textarea
               value={input}
@@ -642,100 +629,154 @@ export function ChatView() {
                   : "Start an AI model from the top bar first..."
               }
               disabled={!llmReady}
-              rows={1}
-              className="flex-1 min-h-10 max-h-36 resize-y bg-[#181B21] border border-[#2A303C] rounded-lg px-3.5 py-2.5 text-sm text-[#F3F4F6] placeholder:text-[#6B7280] focus:outline-none focus:border-emerald-500/60 disabled:opacity-50"
+              rows={2}
+              className="w-full min-h-[54px] max-h-40 resize-none bg-transparent disabled:bg-[var(--bg-panel)] rounded-t-2xl px-4 pt-3 pb-1 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
 
-            <button
-              onClick={() => setParamsOpen((v) => !v)}
-              title="AI behavior & reply settings"
-              className={`h-10 w-10 shrink-0 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
-                paramsOpen
-                  ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
-                  : "bg-[#181B21] border-[#2A303C] text-[#9CA3AF] hover:text-white"
-              }`}
-            >
-              <SlidersHorizontal size={18} />
-            </button>
+            <div className="px-3 pb-2.5 pt-1.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,.txt,.md,.json,.csv,.py,.js,.jsx,.ts,.tsx,.rs,.html,.css,.xml,.yaml,.yml,.toml,.log,.sql,.sh,.bat,.c,.cpp,.h,.java,.go"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    handleFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
 
-            {isGenerating ? (
-              <button
-                onClick={stopChat}
-                className="h-10 px-4 shrink-0 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Stop size={15} weight="fill" />
-                Stop
-              </button>
-            ) : (
-              <button
-                onClick={handleSend}
-                disabled={
-                  !llmReady ||
-                  (!input.trim() &&
-                    attachedImages.length === 0 &&
-                    attachedFiles.length === 0)
-                }
-                className="h-10 px-4 shrink-0 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:pointer-events-none text-[#07100C] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <PaperPlaneRight size={15} weight="fill" />
-                Send
-              </button>
-            )}
-          </div>
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={!llmReady}
+                  title="Attach image or text/code file (or paste directly with Ctrl+V)"
+                  aria-label="Attach image or file"
+                  className="h-8 px-2.5 rounded-lg bg-[var(--bg-control)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-subtle)] disabled:bg-[var(--bg-panel)] disabled:text-[var(--text-muted)] disabled:pointer-events-none inline-flex items-center gap-1.5 text-xs text-[var(--text-primary)] cursor-pointer transition-colors"
+                >
+                  <Paperclip size={15} />
+                  <span className="hidden sm:inline">Attach</span>
+                </button>
 
-          <div className="flex items-center justify-between px-1 text-[11px] font-mono text-[#6B7280]">
-            <span>
-              Reasoning:{" "}
-              <span className="text-[#9CA3AF] uppercase">
-                {chatParams.reasoning_effort}
-              </span>
-              {" · "}
-              {chatParams.web_search ? "Smart Web Auto" : "Offline Mode"}
-            </span>
-            {liveTps !== null && liveTps > 0 && (
-              <span className="text-emerald-400">
-                Speed: {liveTps.toFixed(1)} tok/s
-              </span>
-            )}
+                <button
+                  onClick={() =>
+                    setChatParams({ web_search: !chatParams.web_search })
+                  }
+                  title={
+                    chatParams.web_search
+                      ? "Web Auto is ON: searches online only when needed for live info or links"
+                      : "Web is OFF: strictly offline answers using only the local AI"
+                  }
+                  className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    chatParams.web_search
+                      ? "bg-[var(--sky-soft)] border-[var(--sky-border)] text-[var(--sky-text)]"
+                      : "bg-[var(--bg-control)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Globe
+                    size={15}
+                    weight={chatParams.web_search ? "fill" : "regular"}
+                  />
+                  <span>{chatParams.web_search ? "Web: Auto" : "Offline"}</span>
+                </button>
+
+                <button
+                  onClick={() => setParamsOpen((v) => !v)}
+                  title="Adjust thinking depth and reply behavior"
+                  className="h-8 px-2.5 rounded-lg bg-[var(--bg-control)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Brain size={14} className="text-[var(--accent)]" />
+                  <span className="capitalize">
+                    Thinking: {chatParams.reasoning_effort}
+                  </span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 ml-auto">
+                {liveTps !== null && liveTps > 0 && (
+                  <span className="hidden sm:inline font-mono tabular-nums text-xs text-[var(--spruce-text)] px-2">
+                    {liveTps.toFixed(1)} tok/s
+                  </span>
+                )}
+
+                <button
+                  onClick={() => setParamsOpen((v) => !v)}
+                  title="AI behavior & reply settings"
+                  aria-label="Toggle chat settings"
+                  className={`h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
+                    paramsOpen
+                      ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-text)]"
+                      : "bg-[var(--bg-control)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <SlidersHorizontal size={16} />
+                </button>
+
+                {isGenerating ? (
+                  <button
+                    onClick={stopChat}
+                    className="h-8 px-3.5 rounded-lg bg-[var(--danger-soft)] hover:bg-[rgba(224,90,90,0.24)] border border-[var(--danger-border)] text-[var(--danger-text)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Stop size={14} weight="fill" />
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleSend}
+                    disabled={
+                      !llmReady ||
+                      (!input.trim() &&
+                        attachedImages.length === 0 &&
+                        attachedFiles.length === 0)
+                    }
+                    className="h-8 px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:bg-[var(--bg-control)] disabled:text-[var(--text-muted)] disabled:border disabled:border-[var(--border-subtle)] disabled:pointer-events-none text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <PaperPlaneRight size={14} weight="fill" />
+                    Send
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
       {/* Right Parameters Drawer */}
       {paramsOpen && (
-        <aside className="w-72 shrink-0 bg-[#0D0F13] border-l border-[#232730] p-4 space-y-5 overflow-y-auto">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-[#C9D1D9]">
-              Chat Settings
+        <aside className="w-72 shrink-0 bg-[var(--bg-panel)] border-l border-[var(--border-subtle)] p-4 space-y-5 overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+              Chat settings
             </h3>
             <button
               onClick={() => setParamsOpen(false)}
-              className="text-[#8A94A6] hover:text-white cursor-pointer"
+              aria-label="Close chat settings"
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer p-1 rounded"
             >
-              <X size={14} />
+              <X size={15} />
             </button>
           </div>
 
           <div className="space-y-2">
-            <label className="block text-[11px] font-mono text-[#8A94A6]">
-              THINKING / REASONING PRESET
+            <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              Thinking & reasoning preset
             </label>
-            <div className="grid grid-cols-4 gap-1">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
               {(["none", "low", "high", "max"] as const).map((level) => (
                 <button
                   key={level}
                   onClick={() => setChatParams({ reasoning_effort: level })}
-                  className={`py-1.5 rounded text-[11px] font-mono uppercase border cursor-pointer transition-colors ${
+                  className={`py-1.5 rounded-lg text-xs capitalize cursor-pointer transition-colors ${
                     chatParams.reasoning_effort === level
-                      ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-semibold"
-                      : "bg-[#161920] border-[#282D38] text-[#9CA3AF] hover:text-white"
+                      ? "bg-[var(--accent)] text-[var(--accent-ink)] font-semibold"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   {level}
                 </button>
               ))}
             </div>
-            <p className="text-[11px] text-[#6B7280]">
+            <p className="text-[11.5px] text-[var(--text-muted)] leading-relaxed">
               {chatParams.reasoning_effort === "none"
                 ? "Instant direct answers with thinking turned off."
                 : chatParams.reasoning_effort === "low"
@@ -747,21 +788,25 @@ export function ChatView() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-[11px] font-mono text-[#8A94A6]">
-              INSTRUCTIONS FOR THE AI
+            <label
+              htmlFor="chat-system-prompt"
+              className="block text-xs font-medium text-[var(--text-secondary)]"
+            >
+              Instructions for the AI
             </label>
             <textarea
+              id="chat-system-prompt"
               value={chatParams.system_prompt}
               onChange={(e) => setChatParams({ system_prompt: e.target.value })}
               rows={5}
-              className="w-full bg-[#161920] border border-[#282D38] rounded-md p-2.5 text-xs text-[#E4E7EC] focus:outline-none focus:border-emerald-500/50"
+              className="w-full bg-[var(--bg-canvas)] border border-[var(--border-default)] rounded-xl p-3 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
             />
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-[11px] font-mono">
-              <span className="text-[#8A94A6]">CREATIVITY</span>
-              <span className="text-emerald-400">
+          <div className="space-y-2">
+            <div className="flex justify-between text-xs">
+              <span className="text-[var(--text-secondary)]">Creativity</span>
+              <span className="font-mono tabular-nums text-[var(--accent-text)]">
                 {chatParams.temperature.toFixed(2)}
               </span>
             </div>
@@ -774,14 +819,16 @@ export function ChatView() {
               onChange={(e) =>
                 setChatParams({ temperature: parseFloat(e.target.value) })
               }
-              className="w-full accent-emerald-500"
+              className="w-full accent-[var(--accent)]"
             />
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-[11px] font-mono">
-              <span className="text-[#8A94A6]">WORD VARIETY</span>
-              <span className="text-emerald-400">{chatParams.top_p.toFixed(2)}</span>
+          <div className="space-y-2">
+            <div className="flex justify-between text-xs">
+              <span className="text-[var(--text-secondary)]">Word variety</span>
+              <span className="font-mono tabular-nums text-[var(--accent-text)]">
+                {chatParams.top_p.toFixed(2)}
+              </span>
             </div>
             <input
               type="range"
@@ -792,14 +839,14 @@ export function ChatView() {
               onChange={(e) =>
                 setChatParams({ top_p: parseFloat(e.target.value) })
               }
-              className="w-full accent-emerald-500"
+              className="w-full accent-[var(--accent)]"
             />
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-[11px] font-mono">
-              <span className="text-[#8A94A6]">MAX REPLY LENGTH</span>
-              <span className="text-emerald-400">
+          <div className="space-y-2">
+            <div className="flex justify-between text-xs">
+              <span className="text-[var(--text-secondary)]">Max reply length</span>
+              <span className="font-mono tabular-nums text-[var(--accent-text)]">
                 {chatParams.max_tokens} tokens
               </span>
             </div>
@@ -812,7 +859,7 @@ export function ChatView() {
               onChange={(e) =>
                 setChatParams({ max_tokens: parseInt(e.target.value, 10) })
               }
-              className="w-full accent-emerald-500"
+              className="w-full accent-[var(--accent)]"
             />
           </div>
         </aside>

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/pare_logo.png" alt="PARE logo" width="104" />
+</p>
+
 # PARE — Pendrive AI Runtime Engine
 
 _Portable Rust and Tauri v2 desktop runtime for running private local LLMs, Vision models, and Stable Diffusion directly from a USB drive with zero host trace_
@@ -32,7 +36,7 @@ _Figure 1: PARE Chat Studio running Gemma-4 E2B Vision directly from drive `A:\`
 
 1. Download **`PARE.exe`** (or extract `PARE-windows-x64-portable.zip`) from the [GitHub Releases](https://github.com/RudraSB23/pare/releases) page.
 2. Place `PARE.exe` at the root of any USB drive or portable folder.
-3. Launch `PARE.exe` — the **First-Run Setup Wizard** checks `runtimes/` and automatically downloads `llama-cpu`, `llama-cuda`, `sd-cuda`, and an optional starter model directly onto the drive.
+3. Launch `PARE.exe` — the **First-Run Setup Wizard** checks `.pare/runtimes/` and automatically downloads `llama-cpu`, `llama-cuda`, `sd-cuda`, and an optional starter model inside `.pare/` so only `PARE.exe` and `.pare/` live at the drive root.
 
 ### Run from source
 
@@ -86,6 +90,8 @@ flowchart TB
 
     subgraph sandbox ["🛡️ Portable Sandbox (.pare/)"]
         sqlite_db[(💾 pare.db WAL)]
+        models_store[📦 models/ & runtimes/]
+        outputs_store[🖼️ outputs/]
         webview_cache[🌐 WebView2 Data]
         ephemeral_cache[🗂️ Temp, CUDA & HF Cache]
     end
@@ -110,7 +116,7 @@ flowchart TB
 
     class chat_ui,image_ui,models_ui,hw_ui ui_cls
     class ipc_bridge,gguf_parser,fit_engine,supervisor core_cls
-    class sqlite_db,webview_cache,ephemeral_cache data_cls
+    class sqlite_db,models_store,outputs_store,webview_cache,ephemeral_cache data_cls
     class llama_srv,sd_srv engine_cls
 ```
 
@@ -124,7 +130,7 @@ flowchart TB
 | **Hardware & Fit Engine** | Probes GPU/RAM, applies overrides, computes `-ngl` | [`fit_engine.rs`](src-tauri/src/fit_engine.rs) |
 | **Process Supervisor** | Launches loopback servers bound to Windows Job Object | [`runtime.rs`](src-tauri/src/runtime.rs) |
 | **Streaming Chat & Tools** | SSE token streaming, reasoning presets, web search | [`chat.rs`](src-tauri/src/chat.rs) |
-| **Image Studio** | Loopback `sd-server` wrapper and `outputs/` gallery | [`image_gen.rs`](src-tauri/src/image_gen.rs) |
+| **Image Studio** | Loopback `sd-server` wrapper and `.pare/outputs/` gallery | [`image_gen.rs`](src-tauri/src/image_gen.rs) |
 | **HF Catalog & Setup** | Curated recommendations, HTTP `Range` resume, wizard | [`setup.rs`](src-tauri/src/setup.rs) |
 
 ### Chat, vision, and web search flow
@@ -265,7 +271,7 @@ stateDiagram-v2
 
 - **Multimodal Chat & Vision** — Stream responses natively over SSE, paste or drop images and text/code files into the composer, auto-pair `mmproj` projectors, inspect collapsible `<think>` blocks, select reasoning depth (`none`, `low`, `high`, `max`), and monitor live `tok/s` throughput.
 - **On-Demand Web Search** — Switch between `Web: Auto` and `Offline`; `web_search` and `fetch_url` invoke only when queries need fresh information rather than running blindly on every message.
-- **Image Studio** — Generate PNGs locally via `sd-server.exe` CUDA, track generation progress, and store outputs inside `outputs/` (or RAM-only when Incognito is active).
+- **Image Studio** — Generate PNGs locally via `sd-server.exe` CUDA, track generation progress, and store outputs inside `.pare/outputs/` (or RAM-only when Incognito is active).
 - **Custom Hardware Lab** — Override VRAM/RAM budgets, switch `Auto`/`CUDA`/`CPU` backends, tune `-ngl`, KV cache quantization (`q8_0`, `q4_0`, `f16`), Flash Attention, and `--no-mmap`, or benchmark USB drive sequential read speed.
 - **Hugging Face Catalog & Setup Wizard** — Discover hardware-ranked GGUF/SD models[^7], inspect exact quantizations with live Fit Badges, download with HTTP `Range` resume, and auto-install runtime binaries on blank drives.
 
@@ -294,7 +300,7 @@ Before WebView2[^6] or any inference binary spawns, [`init_isolation()`](src-tau
 ### Process supervision, incognito mode, and safe unplug
 
 - **Windows Job Object Supervision** — Child `llama-server.exe` and `sd-server.exe` processes inherit a `KILL_ON_JOB_CLOSE` Job Object[^5], ensuring zero orphaned background servers if the app exits unexpectedly.
-- **Incognito Mode (`RAM Only`)** — Prevents writes even to `.pare/pare.db` and `outputs/`, keeping chats and generated PNGs purely in memory until **Burn Session** or exit.
+- **Incognito Mode (`RAM Only`)** — Prevents writes even to `.pare/pare.db` and `.pare/outputs/`, keeping chats and generated PNGs purely in memory until **Burn Session** or exit.
 - **Safe Unplug** — Gracefully stops active inference servers, releases drive file locks, wipes ephemeral caches (`temp/`, `cuda_cache/`, `hf_cache/`), and closes the application so the drive can be ejected immediately.
 
 <details>

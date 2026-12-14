@@ -158,14 +158,34 @@ pub async fn generate_sd_image(
     Ok(rec)
 }
 
-pub fn attach_data_urls(records: Vec<GeneratedImageRecord>) -> Vec<GeneratedImageRecord> {
+pub fn resolve_output_image_path(paths: &PortablePaths, stored_path: &str) -> PathBuf {
+    let p = PathBuf::from(stored_path);
+    if p.is_file() {
+        return p;
+    }
+    if let Some(name) = p.file_name() {
+        let migrated = paths.outputs_dir.join(name);
+        if migrated.is_file() {
+            return migrated;
+        }
+    }
+    p
+}
+
+pub fn attach_data_urls(
+    paths: &PortablePaths,
+    records: Vec<GeneratedImageRecord>,
+) -> Vec<GeneratedImageRecord> {
     records
         .into_iter()
         .map(|mut rec| {
-            let p = PathBuf::from(&rec.file_path);
-            if let Ok(bytes) = fs::read(&p) {
-                let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-                rec.data_url = Some(format!("data:image/png;base64,{encoded}"));
+            let p = resolve_output_image_path(paths, &rec.file_path);
+            if p.is_file() {
+                rec.file_path = p.to_string_lossy().to_string();
+                if let Ok(bytes) = fs::read(&p) {
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    rec.data_url = Some(format!("data:image/png;base64,{encoded}"));
+                }
             }
             rec
         })

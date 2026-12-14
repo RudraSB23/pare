@@ -7,25 +7,31 @@ interface Props {
 
 export function FitBadge({ fit, compact = false }: Props) {
   const styles: Record<FitAssessment["tier"], string> = {
-    full_gpu: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-    hybrid: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-    cpu_only: "bg-sky-500/15 text-sky-400 border-sky-500/30",
-    wont_fit: "bg-red-500/15 text-red-400 border-red-500/30",
+    full_gpu:
+      "bg-[var(--spruce-soft)] text-[var(--spruce-text)] border-[var(--spruce-border)]",
+    hybrid:
+      "bg-[var(--ochre-soft)] text-[var(--ochre-text)] border-[var(--ochre-border)]",
+    cpu_only:
+      "bg-[var(--sky-soft)] text-[var(--sky-text)] border-[var(--sky-border)]",
+    wont_fit:
+      "bg-[var(--danger-soft)] text-[var(--danger-text)] border-[var(--danger-border)]",
   };
 
   const label: Record<FitAssessment["tier"], string> = {
-    full_gpu: compact ? "FAST (GPU)" : `FAST · FULL GPU (${fit.recommended_ngl}/${fit.total_layers}L)`,
+    full_gpu: compact
+      ? "Fast · GPU"
+      : `Fast · Full GPU (${fit.recommended_ngl}/${fit.total_layers}L)`,
     hybrid: compact
-      ? `BALANCED (${fit.recommended_ngl}/${fit.total_layers}L)`
-      : `BALANCED · GPU + RAM (${fit.recommended_ngl}/${fit.total_layers}L)`,
-    cpu_only: "STANDARD (CPU)",
-    wont_fit: "TOO LARGE",
+      ? `Balanced (${fit.recommended_ngl}/${fit.total_layers}L)`
+      : `Balanced · GPU + RAM (${fit.recommended_ngl}/${fit.total_layers}L)`,
+    cpu_only: "Standard · CPU",
+    wont_fit: "Too large",
   };
 
   return (
     <span
       title={fit.reason}
-      className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-medium border ${styles[fit.tier]}`}
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium tabular-nums border shrink-0 ${styles[fit.tier]}`}
     >
       {label[fit.tier]}
     </span>

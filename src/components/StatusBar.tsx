@@ -13,89 +13,123 @@ export function StatusBar() {
   const gpu = hardware?.detected.gpus[0];
   const eff = hardware?.effective;
 
+  const vramPct =
+    gpu && eff && eff.vram_total_mb > 0
+      ? Math.min(100, Math.round((gpu.vram_used_mb / eff.vram_total_mb) * 100))
+      : 0;
+  const ramPct =
+    hardware && hardware.effective.ram_total_mb > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (hardware.detected.ram_used_mb / hardware.effective.ram_total_mb) * 100
+          )
+        )
+      : 0;
+
   return (
-    <footer className="h-8 shrink-0 bg-[#0D0F13] border-t border-[#232730] px-3 flex items-center justify-between text-[11px] font-mono leading-none text-[#8A94A6] select-none">
-      <div className="flex items-center gap-3 min-w-0">
+    <footer className="h-9 shrink-0 bg-[var(--bg-rail)] border-t border-[var(--border-subtle)] px-4 flex items-center justify-between gap-4 text-[11px] leading-none text-[var(--text-secondary)] select-none">
+      {/* Live Drive & Zero-Trace Seal */}
+      <div className="flex items-center gap-2.5 min-w-0">
         <span
           title={isolation?.portable_root}
-          className="inline-flex items-center gap-1.5 text-[#C9D1D9] truncate max-w-[280px]"
+          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono truncate max-w-[260px]"
         >
-          <HardDrive size={13} className="text-emerald-400 shrink-0" />
-          {isolation ? isolation.portable_root : "Locating portable root..."}
+          <HardDrive size={13} className="text-[var(--accent)] shrink-0" />
+          <span className="truncate">
+            {isolation ? isolation.portable_root : "Locating portable drive..."}
+          </span>
         </span>
 
         <span
           title="Everything stays inside this folder — nothing is stored on the host computer"
-          className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded ${
+          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border font-medium ${
             isolation?.zero_trace_verified
-              ? "text-emerald-400 bg-emerald-500/10"
-              : "text-amber-300 bg-amber-500/10"
+              ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
+              : "bg-[var(--ochre-soft)] border-[var(--ochre-border)] text-[var(--ochre-text)]"
           }`}
         >
           <ShieldCheck size={12} weight="fill" />
-          {isolation?.zero_trace_verified ? "NO PC TRACE" : "CHECK FOLDER"}
+          {isolation?.zero_trace_verified ? "Zero trace" : "Check folder"}
         </span>
 
         {incognito && (
           <span
             title="Private Mode active: nothing is saved to disk"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-300"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--ochre-soft)] border border-[var(--ochre-border)] text-[var(--ochre-text)] font-medium"
           >
             <Detective size={12} weight="fill" />
-            PRIVATE (NOT SAVED)
+            RAM only
           </span>
         )}
 
         {isolation && (
-          <span className="hidden lg:inline text-[#6B7280]">
-            Temp files: {formatBytes(isolation.ephemeral_cache_bytes)}
+          <span className="hidden lg:inline font-mono tabular-nums text-[var(--text-muted)]">
+            Temp {formatBytes(isolation.ephemeral_cache_bytes)}
           </span>
         )}
       </div>
 
+      {/* Live Proportional Memory Gauges + Safe Unplug */}
       <div className="flex items-center gap-4 shrink-0">
         {eff && (
-          <span className="hidden sm:inline">
+          <div className="hidden sm:flex items-center gap-2">
             {eff.active_backend === "cuda" ? (
               <>
-                GPU{" "}
-                <span className="text-[#E4E7EC]">
+                <span className="text-[var(--text-muted)] font-medium">GPU</span>
+                <div className="w-11 h-1.5 rounded-full bg-[var(--bg-control)] overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      vramPct >= 88 ? "bg-[var(--ochre)]" : "bg-[var(--spruce)]"
+                    }`}
+                    style={{ width: `${vramPct}%` }}
+                  />
+                </div>
+                <span className="font-mono tabular-nums text-[var(--text-primary)]">
                   {gpu
                     ? `${formatMb(gpu.vram_used_mb)} / ${formatMb(eff.vram_total_mb)}`
                     : formatMb(eff.vram_total_mb)}
                 </span>
                 {eff.is_overridden && (
-                  <span className="text-amber-400 ml-1">[CUSTOM]</span>
+                  <span className="text-[var(--ochre-text)] font-medium">Custom</span>
                 )}
               </>
             ) : (
-              <>
-                CPU MODE · <span className="text-[#E4E7EC]">{eff.cpu_threads} cores</span>
-              </>
+              <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                CPU · {eff.cpu_threads} cores
+              </span>
             )}
-          </span>
+          </div>
         )}
 
         {hardware && (
-          <span className="hidden md:inline">
-            RAM{" "}
-            <span className="text-[#E4E7EC]">
+          <div className="hidden md:flex items-center gap-2">
+            <span className="text-[var(--text-muted)] font-medium">RAM</span>
+            <div className="w-11 h-1.5 rounded-full bg-[var(--bg-control)] overflow-hidden">
+              <div
+                className="h-full bg-[var(--sky)] transition-all duration-300"
+                style={{ width: `${ramPct}%` }}
+              />
+            </div>
+            <span className="font-mono tabular-nums text-[var(--text-primary)]">
               {formatMb(hardware.detected.ram_used_mb)} /{" "}
               {formatMb(hardware.effective.ram_total_mb)}
             </span>
-          </span>
+          </div>
         )}
 
         {runtime.running && liveTps !== null && liveTps > 0 && (
-          <span className="text-emerald-400">{liveTps.toFixed(1)} tok/s</span>
+          <span className="px-2 py-1 rounded-md bg-[var(--spruce-soft)] border border-[var(--spruce-border)] text-[var(--spruce-text)] font-mono tabular-nums font-medium">
+            {liveTps.toFixed(1)} tok/s
+          </span>
         )}
 
         <button
           onClick={() => setEjectModalOpen(true)}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#181B21] hover:bg-[#222730] border border-[#2B313E] text-[#E4E7EC] cursor-pointer transition-colors"
+          className="h-6 px-2.5 rounded-md bg-[var(--bg-card)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-default)] text-[var(--text-primary)] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
         >
-          <Eject size={12} weight="bold" className="text-emerald-400" />
-          Safe Unplug
+          <Eject size={12} weight="bold" className="text-[var(--accent)]" />
+          Safe unplug
         </button>
       </div>
     </footer>

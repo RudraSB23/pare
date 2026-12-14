@@ -184,7 +184,7 @@ pub fn scan_local_models(
         }
     }
 
-    // Scan Image generation models (models/image/)
+    // Scan Image generation models (.pare/models/image/)
     let image_dir = paths.models_dir.join("image");
     if let Ok(entries) = fs::read_dir(&image_dir) {
         for entry in entries.flatten() {
@@ -275,11 +275,11 @@ mod tests {
 
     #[test]
     fn scans_workspace_models_and_detects_hardware() {
-        let root = PathBuf::from("d:/PROJECTS/pendrive-ai");
-        if !root.join("runtimes").is_dir() {
+        let root = PathBuf::from("D:/PROJECTS/pare");
+        let paths = PortablePaths::from_root(root);
+        if !paths.runtimes_dir.is_dir() {
             return;
         }
-        let paths = PortablePaths::from_root(root);
         let det = detect_hardware(&paths, None);
         assert!(det.cuda_runtime_available);
         assert!(det.cpu_runtime_available);
@@ -288,10 +288,51 @@ mod tests {
         let cfg = HardwareConfig::default();
         let eff = resolve_effective_hardware(&det, &cfg);
         let models = scan_local_models(&paths, &eff, &cfg);
-        if Path::new("d:/PROJECTS/pendrive-ai/models/vision/gemma-4-E4B-uncensored-HauhauCS.gguf").exists() {
+        if paths
+            .models_dir
+            .join("vision/gemma-4-E4B-uncensored-HauhauCS.gguf")
+            .exists()
+        {
             let gemma = models.iter().find(|m| m.filename.contains("gemma-4")).expect("gemma-4 found");
             assert_eq!(gemma.kind, ModelKind::Vision);
             assert!(gemma.mmproj_path.is_some());
         }
+    }
+
+    #[test]
+    fn detects_runtimes_and_models_inside_pare_dir() {
+        let temp_root = std::env::temp_dir().join(format!("pare_models_{}", uuid::Uuid::new_v4()));
+        let paths = PortablePaths::from_root(temp_root.clone());
+        paths.ensure_dirs().expect("dirs");
+
+        for (dir, bin) in [
+            ("llama-cpu", "llama-server.exe"),
+            ("llama-cuda", "llama-server.exe"),
+            ("sd-cuda", "sd-server.exe"),
+        ] {
+            let d = paths.runtimes_dir.join(dir);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join(bin), b"stub").unwrap();
+        }
+
+        let sd_model = paths.models_dir.join("image").join("sd_xl_turbo_1.0_fp16.safetensors");
+        fs::write(&sd_model, b"weights").unwrap();
+
+        let det = detect_hardware(&paths, None);
+        assert!(det.cpu_runtime_available);
+        assert!(det.cuda_runtime_available);
+        assert!(det.sd_runtime_available);
+
+        let cfg = HardwareConfig::default();
+        let eff = resolve_effective_hardware(&det, &cfg);
+        let models = scan_local_models(&paths, &eff, &cfg);
+        let img = models
+            .iter()
+            .find(|m| m.filename == "sd_xl_turbo_1.0_fp16.safetensors")
+            .expect("image model found inside .pare/models/image");
+        assert_eq!(img.kind, ModelKind::Image);
+        assert!(PathBuf::from(&img.path).starts_with(&paths.pare_dir));
+
+        let _ = fs::remove_dir_all(&temp_root);
     }
 }

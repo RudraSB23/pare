@@ -11,6 +11,7 @@ pub mod models;
 pub mod portable;
 pub mod runtime;
 pub mod setup;
+pub mod updater;
 pub mod web_search;
 
 use chat::ChatController;
@@ -20,11 +21,13 @@ use hf::DownloadManager;
 use portable::{init_isolation, wipe_ephemeral_caches};
 use runtime::RuntimeManager;
 use setup::SetupManager;
+use updater::{cleanup_old_update_artifacts, UpdateManager};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 pub fn run() {
     let paths = init_isolation();
+    cleanup_old_update_artifacts(&paths);
     let webview_dir = paths.webview_dir.clone();
     let db = Arc::new(Database::open(&paths.db_path).expect("Failed opening portable SQLite DB"));
 
@@ -35,6 +38,7 @@ pub fn run() {
         downloads: DownloadManager::new(),
         chat: ChatController::new(),
         setup: SetupManager::new(),
+        updater: UpdateManager::new(),
         drive_read_mbps: Arc::new(Mutex::new(None)),
         hw_cache: Arc::new(Mutex::new(None)),
     };
@@ -83,6 +87,13 @@ pub fn run() {
             get_setup_status_cmd,
             run_full_setup_cmd,
             cancel_setup_cmd,
+            get_app_version_cmd,
+            get_app_settings_cmd,
+            save_app_settings_cmd,
+            check_for_updates_cmd,
+            download_update_cmd,
+            cancel_update_download_cmd,
+            apply_update_and_restart_cmd,
         ])
         .build(tauri::generate_context!())
         .expect("Error while building PARE application");
@@ -95,7 +106,8 @@ pub fn run() {
                 state.runtime.stop_all().await;
             });
             let cfg = state.db.load_hardware_config();
-            if cfg.clear_cache_on_exit {
+            let app_cfg = state.db.load_app_settings();
+            if cfg.clear_cache_on_exit || app_cfg.clear_cache_on_exit {
                 let _ = wipe_ephemeral_caches(&state.paths);
             }
         }

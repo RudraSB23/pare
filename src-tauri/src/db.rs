@@ -1,4 +1,5 @@
 use crate::hardware::HardwareConfig;
+use crate::updater::AppSettings;
 use chrono::Utc;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -130,6 +131,32 @@ impl Database {
                 params![json],
             )
             .map_err(|e| format!("Failed saving hardware config: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_app_settings(&self) -> AppSettings {
+        let guard = self.conn.lock().unwrap();
+        let res: Result<String, _> = guard.query_row(
+            "SELECT value FROM settings WHERE key = 'app_settings'",
+            [],
+            |row| row.get(0),
+        );
+        match res {
+            Ok(json) => serde_json::from_str(&json).unwrap_or_default(),
+            Err(_) => AppSettings::default(),
+        }
+    }
+
+    pub fn save_app_settings(&self, cfg: &AppSettings) -> Result<(), String> {
+        let json = serde_json::to_string(cfg).map_err(|e| e.to_string())?;
+        let guard = self.conn.lock().unwrap();
+        guard
+            .execute(
+                "INSERT INTO settings (key, value) VALUES ('app_settings', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![json],
+            )
+            .map_err(|e| format!("Failed saving app settings: {e}"))?;
         Ok(())
     }
 

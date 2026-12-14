@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api } from "../lib/tauri";
 import type {
   ActiveDownload,
+  AppSettings,
   AppTab,
   CatalogModel,
   ChatGenParams,
@@ -14,6 +15,8 @@ import type {
   LocalModel,
   RuntimeStatus,
   SetupStatus,
+  UpdateDownloadState,
+  UpdateInfo,
   WebSearchResult,
 } from "../types/pare";
 
@@ -49,6 +52,8 @@ interface PareState {
   runtimeLoading: boolean;
   runtimeError: string | null;
   logs: string[];
+  logsClearedAt: number;
+  clearLogs: () => void;
 
   downloads: Record<string, ActiveDownload>;
 
@@ -77,6 +82,22 @@ interface PareState {
   setSetupWizardOpen: (open: boolean) => void;
   refreshAfterSetup: () => Promise<void>;
 
+  appVersion: string;
+  appSettings: AppSettings;
+  saveAppSettings: (partial: Partial<AppSettings>) => Promise<void>;
+  updateInfo: UpdateInfo | null;
+  checkingUpdates: boolean;
+  updateError: string | null;
+  lastUpdateCheckedAt: string | null;
+  updateDownload: UpdateDownloadState;
+  updateModalOpen: boolean;
+  setUpdateModalOpen: (open: boolean) => void;
+  checkForUpdates: (silent?: boolean) => Promise<void>;
+  downloadUpdate: () => Promise<void>;
+  cancelUpdateDownload: () => Promise<void>;
+  applyUpdateAndRestart: () => Promise<void>;
+  skipCurrentUpdate: () => Promise<void>;
+
   errorBanner: string | null;
   setErrorBanner: (msg: string | null) => void;
 
@@ -103,6 +124,7 @@ interface PareState {
   newConversation: () => Promise<void>;
   removeConversation: (id: string) => Promise<void>;
   sendMessage: (text: string, images: string[]) => Promise<void>;
+  retryLastMessage: () => Promise<void>;
   stopChat: () => Promise<void>;
 
   generateSdImage: (req: {
@@ -130,6 +152,28 @@ const DEFAULT_RUNTIME: RuntimeStatus = {
   ngl_used: null,
   ctx_size: null,
   api_base_url: null,
+};
+
+const DEFAULT_APP_SETTINGS: AppSettings = {
+  auto_check_updates: true,
+  auto_download_updates: false,
+  include_prereleases: false,
+  start_in_incognito: false,
+  default_web_search: true,
+  default_reasoning_effort: "low",
+  clear_cache_on_exit: true,
+  skipped_version: null,
+};
+
+const DEFAULT_UPDATE_DOWNLOAD: UpdateDownloadState = {
+  status: "idle",
+  downloadedBytes: 0,
+  totalBytes: 0,
+  speedBps: 0,
+  etaSecs: null,
+  sha256Verified: false,
+  stagedPath: null,
+  error: null,
 };
 
 let telemetryInFlight = false;
@@ -162,6 +206,8 @@ export const usePareStore = create<PareState>((set, get) => ({
   runtimeLoading: false,
   runtimeError: null,
   logs: [],
+  logsClearedAt: 0,
+  clearLogs: () => set((s) => ({ logsClearedAt: s.logs.length })),
 
   downloads: {},
 
@@ -198,6 +244,16 @@ export const usePareStore = create<PareState>((set, get) => ({
   setupWizardOpen: false,
   setSetupWizardOpen: (open) => set({ setupWizardOpen: open }),
 
+  appVersion: "1.0.0",
+  appSettings: DEFAULT_APP_SETTINGS,
+  updateInfo: null,
+  checkingUpdates: false,
+  updateError: null,
+  lastUpdateCheckedAt: null,
+  updateDownload: DEFAULT_UPDATE_DOWNLOAD,
+  updateModalOpen: false,
+  setUpdateModalOpen: (open) => set({ updateModalOpen: open }),
+
   errorBanner: null,
   setErrorBanner: (msg) => set({ errorBanner: msg }),
 
@@ -212,6 +268,26 @@ export const usePareStore = create<PareState>((set, get) => ({
       },
     });
     try {
+      const pVersion = api
+        .getAppVersion()
+        .then((appVersion) => set({ appVersion }))
+        .catch(() => {});
+
+      const pSettings = api
+        .getAppSettings()
+        .then((appSettings) =>
+          set((s) => ({
+            appSettings,
+            incognito: appSettings.start_in_incognito ? true : s.incognito,
+            chatParams: {
+              ...s.chatParams,
+              web_search: appSettings.default_web_search,
+              reasoning_effort: appSettings.default_reasoning_effort ?? "low",
+            },
+          }))
+        )
+        .catch(() => {});
+
       const pIsolation = api.getIsolationStatus().then((isolation) =>
         set((s) => ({
           isolation,
@@ -261,7 +337,21 @@ export const usePareStore = create<PareState>((set, get) => ({
         }));
       });
 
-      await Promise.all([pIsolation, pHardware, pRuntime, pSetup, pModels, pSessions]);
+      await Promise.all([
+        pVersion,
+        pSettings,
+        pIsolation,
+        pHardware,
+        pRuntime,
+        pSetup,
+        pModels,
+        pSessions,
+      ]);
+
+      const { appSettings } = get();
+      if (appSettings.auto_check_updates) {
+        void get().checkForUpdates(true);
+      }
     } catch (e) {
       set({ errorBanner: String(e) });
     } finally {
@@ -279,7 +369,13 @@ export const usePareStore = create<PareState>((set, get) => ({
         api.getIsolationStatus(),
         api.getRuntimeLogs(),
       ]);
-      set({ hardware, runtime, isolation, logs });
+      set((s) => ({
+        hardware,
+        runtime,
+        isolation,
+        logs,
+        logsClearedAt: logs.length < s.logsClearedAt ? 0 : s.logsClearedAt,
+      }));
     } catch {
       // Ignore transient poll errors
     } finally {
@@ -776,6 +872,14 @@ export const usePareStore = create<PareState>((set, get) => ({
     }
   },
 
+  retryLastMessage: async () => {
+    if (get().isGenerating) return;
+    const list = get().incognito ? get().incognitoMessages : get().messages;
+    const lastUser = [...list].reverse().find((m) => m.role === "user");
+    if (!lastUser) return;
+    await get().sendMessage(lastUser.content, lastUser.images);
+  },
+
   stopChat: async () => {
     await api.stopGeneration();
   },
@@ -812,5 +916,182 @@ export const usePareStore = create<PareState>((set, get) => ({
     set((s) => ({
       generatedImages: s.generatedImages.filter((g) => g.id !== id),
     }));
+  },
+
+  saveAppSettings: async (partial) => {
+    const next: AppSettings = { ...get().appSettings, ...partial };
+    set({ appSettings: next });
+    try {
+      const saved = await api.saveAppSettings(next);
+      set({ appSettings: saved });
+      if (partial.clear_cache_on_exit !== undefined) {
+        api.getHardwareSnapshot().then((hardware) => set({ hardware })).catch(() => {});
+      }
+      if (partial.include_prereleases !== undefined) {
+        void get().checkForUpdates(true);
+      }
+    } catch (e) {
+      set({ errorBanner: String(e) });
+    }
+  },
+
+  checkForUpdates: async (silent = false) => {
+    if (get().checkingUpdates) return;
+    set({ checkingUpdates: true, updateError: null });
+    try {
+      const info = await api.checkForUpdates(get().appSettings.include_prereleases);
+      const now = new Date().toISOString();
+      set((s) => ({
+        updateInfo: info,
+        checkingUpdates: false,
+        lastUpdateCheckedAt: now,
+        updateDownload: info.staged_path
+          ? {
+              status: "ready",
+              downloadedBytes: info.asset_size,
+              totalBytes: info.asset_size,
+              speedBps: 0,
+              etaSecs: 0,
+              sha256Verified: true,
+              stagedPath: info.staged_path,
+              error: null,
+            }
+          : s.updateDownload.status === "ready"
+          ? DEFAULT_UPDATE_DOWNLOAD
+          : s.updateDownload,
+      }));
+
+      const { appSettings, setupWizardOpen, updateDownload } = get();
+      const notSkipped = appSettings.skipped_version !== info.latest_version;
+      if (info.update_available && notSkipped) {
+        if (info.staged_path) {
+          if (silent && !setupWizardOpen) {
+            set({ updateModalOpen: true });
+          }
+        } else if (
+          silent &&
+          appSettings.auto_download_updates &&
+          updateDownload.status !== "downloading"
+        ) {
+          void get().downloadUpdate();
+        } else if (silent && !setupWizardOpen) {
+          set({ updateModalOpen: true });
+        }
+      }
+    } catch (e) {
+      set({
+        checkingUpdates: false,
+        updateError: silent ? null : String(e),
+      });
+    }
+  },
+
+  downloadUpdate: async () => {
+    const info = get().updateInfo;
+    if (!info || get().updateDownload.status === "downloading") return;
+    set({
+      updateDownload: {
+        status: "downloading",
+        downloadedBytes: 0,
+        totalBytes: info.asset_size,
+        speedBps: 0,
+        etaSecs: null,
+        sha256Verified: false,
+        stagedPath: null,
+        error: null,
+      },
+      updateError: null,
+    });
+
+    try {
+      const stagedPath = await api.downloadUpdate(info, (ev) => {
+        if (ev.event === "Downloading") {
+          set((s) => ({
+            updateDownload: {
+              ...s.updateDownload,
+              status: "downloading",
+              downloadedBytes: ev.data.downloaded_bytes,
+              totalBytes: ev.data.total_bytes,
+              speedBps: ev.data.speed_bps,
+              etaSecs: ev.data.eta_secs,
+            },
+          }));
+        } else if (ev.event === "Verifying") {
+          set((s) => ({
+            updateDownload: { ...s.updateDownload, status: "verifying" },
+          }));
+        } else if (ev.event === "ReadyToInstall") {
+          set((s) => ({
+            updateDownload: {
+              ...s.updateDownload,
+              status: "ready",
+              sha256Verified: ev.data.sha256_verified,
+              stagedPath: ev.data.staged_path,
+              error: null,
+            },
+            updateInfo: s.updateInfo
+              ? { ...s.updateInfo, staged_path: ev.data.staged_path }
+              : null,
+          }));
+        } else if (ev.event === "Cancelled") {
+          set({ updateDownload: DEFAULT_UPDATE_DOWNLOAD });
+        } else if (ev.event === "Error") {
+          set({
+            updateDownload: {
+              ...DEFAULT_UPDATE_DOWNLOAD,
+              status: "error",
+              error: ev.data.message,
+            },
+          });
+        }
+      });
+
+      set((s) => ({
+        updateDownload: {
+          ...s.updateDownload,
+          status: "ready",
+          stagedPath,
+        },
+        updateModalOpen: !s.setupWizardOpen ? true : s.updateModalOpen,
+      }));
+    } catch (e) {
+      const msg = String(e);
+      if (msg.includes("cancelled")) {
+        set({ updateDownload: DEFAULT_UPDATE_DOWNLOAD });
+      } else {
+        set({
+          updateDownload: {
+            ...DEFAULT_UPDATE_DOWNLOAD,
+            status: "error",
+            error: msg,
+          },
+        });
+      }
+    }
+  },
+
+  cancelUpdateDownload: async () => {
+    await api.cancelUpdateDownload();
+  },
+
+  applyUpdateAndRestart: async () => {
+    try {
+      await api.applyUpdateAndRestart();
+    } catch (e) {
+      set({
+        updateDownload: {
+          ...get().updateDownload,
+          status: "error",
+          error: String(e),
+        },
+      });
+    }
+  },
+
+  skipCurrentUpdate: async () => {
+    const ver = get().updateInfo?.latest_version;
+    if (!ver) return;
+    await get().saveAppSettings({ skipped_version: ver });
+    set({ updateModalOpen: false });
   },
 }));

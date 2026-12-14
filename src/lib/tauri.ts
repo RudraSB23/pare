@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  AppSettings,
   CatalogModel,
   ChatGenParams,
   ChatMessage,
@@ -20,6 +21,8 @@ import type {
   SetupOptions,
   SetupProgressEvent,
   SetupStatus,
+  UpdateInfo,
+  UpdateProgressEvent,
 } from "../types/pare";
 
 export const api = {
@@ -132,4 +135,26 @@ export const api = {
     });
   },
   cancelSetup: () => invoke<void>("cancel_setup_cmd"),
+
+  getAppVersion: () => invoke<string>("get_app_version_cmd"),
+  getAppSettings: () => invoke<AppSettings>("get_app_settings_cmd"),
+  saveAppSettings: (settings: AppSettings) =>
+    invoke<AppSettings>("save_app_settings_cmd", { settings }),
+  checkForUpdates: (includePrereleases?: boolean) =>
+    invoke<UpdateInfo>("check_for_updates_cmd", {
+      includePrereleases: includePrereleases ?? null,
+    }),
+  downloadUpdate: (
+    info: UpdateInfo,
+    onEvent: (ev: UpdateProgressEvent) => void
+  ) => {
+    const channel = new Channel<UpdateProgressEvent>();
+    channel.onmessage = onEvent;
+    return invoke<string>("download_update_cmd", {
+      info,
+      onEvent: channel,
+    });
+  },
+  cancelUpdateDownload: () => invoke<void>("cancel_update_download_cmd"),
+  applyUpdateAndRestart: () => invoke<void>("apply_update_and_restart_cmd"),
 };

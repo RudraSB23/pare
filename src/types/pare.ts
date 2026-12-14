@@ -1,4 +1,4 @@
-export type AppTab = "chat" | "image" | "models" | "hardware" | "logs";
+export type AppTab = "chat" | "image" | "models" | "hardware" | "logs" | "settings";
 
 export type FitTier = "full_gpu" | "hybrid" | "cpu_only" | "wont_fit";
 
@@ -351,3 +351,64 @@ export type SetupProgressEvent =
     }
   | { event: "Cancelled" }
   | { event: "Error"; data: { message: string } };
+
+export interface AppSettings {
+  auto_check_updates: boolean;
+  auto_download_updates: boolean;
+  include_prereleases: boolean;
+  start_in_incognito: boolean;
+  default_web_search: boolean;
+  default_reasoning_effort: "none" | "low" | "high" | "max";
+  clear_cache_on_exit: boolean;
+  skipped_version: string | null;
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  tag_name: string;
+  release_name: string;
+  release_notes: string;
+  release_url: string;
+  published_at: string | null;
+  prerelease: boolean;
+  update_available: boolean;
+  asset_name: string;
+  asset_download_url: string;
+  asset_size: number;
+  checksum_url: string | null;
+  staged_path: string | null;
+}
+
+export type UpdateProgressEvent =
+  | {
+      event: "Downloading";
+      data: {
+        downloaded_bytes: number;
+        total_bytes: number;
+        speed_bps: number;
+        eta_secs: number | null;
+      };
+    }
+  | { event: "Verifying" }
+  | {
+      event: "ReadyToInstall";
+      data: {
+        version: string;
+        staged_path: string;
+        sha256_verified: boolean;
+      };
+    }
+  | { event: "Cancelled" }
+  | { event: "Error"; data: { message: string } };
+
+export interface UpdateDownloadState {
+  status: "idle" | "downloading" | "verifying" | "ready" | "error";
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  etaSecs: number | null;
+  sha256Verified: boolean;
+  stagedPath: string | null;
+  error: string | null;
+}

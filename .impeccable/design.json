@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-13T17:02:00Z",
+  "title": "Design System: PARE — Pendrive AI Runtime Engine",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Brushed Copper-Amber",
+        "canonical": "#E08A48",
+        "tonalRamp": ["#2D1B0E", "#5A361C", "#88522A", "#B46E39", "#E08A48", "#EA9B5E", "#F2B889", "#FBE4D0"]
+      },
+      "spruce": {
+        "role": "secondary",
+        "displayName": "Nordic Spruce",
+        "canonical": "#4BA884",
+        "tonalRamp": ["#11261E", "#1F4436", "#2D644F", "#3C866A", "#4BA884", "#69BD9C", "#85D9B8", "#C8F0DF"]
+      },
+      "ochre": {
+        "role": "secondary",
+        "displayName": "Warm Ochre",
+        "canonical": "#D9A441",
+        "tonalRamp": ["#2B200C", "#543E16", "#805E22", "#AD8131", "#D9A441", "#E3B861", "#F2CF80", "#FAEBBE"]
+      },
+      "sky": {
+        "role": "secondary",
+        "displayName": "Slate Sky",
+        "canonical": "#6096D8",
+        "tonalRamp": ["#121D2B", "#223854", "#36567E", "#4A75AA", "#6096D8", "#7EACE2", "#9CC2F0", "#D6E6FA"]
+      },
+      "danger": {
+        "role": "secondary",
+        "displayName": "Muted Crimson",
+        "canonical": "#E05A5A",
+        "tonalRamp": ["#2D1212", "#592222", "#863434", "#B34646", "#E05A5A", "#EB7E7E", "#F5A3A3", "#FCDADA"]
+      },
+      "surface-canvas": {
+        "role": "neutral",
+        "displayName": "Smoked Slate Canvas",
+        "canonical": "#161A20",
+        "tonalRamp": ["#111418", "#161A20", "#1C2129", "#212731", "#272E3A", "#464F5E", "#8E97A6", "#ECEAE4"]
+      },
+      "text-primary": {
+        "role": "neutral",
+        "displayName": "Warm Stone Ink",
+        "canonical": "#ECEAE4",
+        "tonalRamp": ["#161A20", "#303948", "#656E7D", "#8E97A6", "#B4BBC7", "#D0D4DC", "#ECEAE4", "#FFFFFF"]
+      }
+    },
+    "typographyMeta": {
+      "headline": { "displayName": "View Headline", "purpose": "Empty states and focal card titles." },
+      "title": { "displayName": "Section Title", "purpose": "Modal headers, panel headings, and model names." },
+      "body": { "displayName": "Prose & Chat Body", "purpose": "Conversation turns and descriptions within 72ch measure." },
+      "label": { "displayName": "UI Control Label", "purpose": "Sentence-case buttons, tabs, badges, and form labels." },
+      "mono": { "displayName": "Tabular Telemetry & Code", "purpose": "Paths, tok/s speeds, VRAM/RAM counters, and logs." }
+    },
+    "shadows": [
+      {
+        "name": "elevated-surface",
+        "value": "0 12px 32px -12px rgba(4, 6, 10, 0.65)",
+        "purpose": "Floating modals, focal empty-state cards, and gallery items."
+      },
+      {
+        "name": "composer-float",
+        "value": "0 10px 28px -14px rgba(0, 0, 0, 0.6)",
+        "purpose": "Elevates the unified chat composer above scrolling conversation history."
+      }
+    ],
+    "motion": [
+      {
+        "name": "view-enter",
+        "value": "180ms cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Crisp exponential ease-out transition when switching workspace tabs."
+      },
+      {
+        "name": "indeterminate-progress",
+        "value": "1250ms cubic-bezier(0.22, 1, 0.36, 1) infinite",
+        "purpose": "Streaming model warm-up and download activity indicators."
+      }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "xl", "value": "1280px" },
+      { "name": "2xl", "value": "1536px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main copper CTA for Start model, Send, Save settings, and Create image.",
+      "html": "<button class=\"ds-btn-primary\">Start model</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 8px 16px; border-radius: 8px; border: 1px solid transparent; background: #E08A48; color: #17110B; font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; transition: background 150ms ease; } .ds-btn-primary:hover { background: #EA9B5E; } .ds-btn-primary:focus-visible { outline: 2px solid rgba(224, 138, 72, 0.72); outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Slate Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Tactile slate button for Incognito, Attach, Refresh list, and Safe unplug.",
+      "html": "<button class=\"ds-btn-secondary\">Safe unplug</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(236, 234, 228, 0.13); background: #272E3A; color: #ECEAE4; font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 500; cursor: pointer; transition: background 150ms ease; } .ds-btn-secondary:hover { background: #303948; } .ds-btn-secondary:focus-visible { outline: 2px solid rgba(224, 138, 72, 0.72); outline-offset: 2px; }"
+    },
+    {
+      "name": "Zero-Trace Status Seal",
+      "kind": "chip",
+      "refersTo": "status-badge-verified",
+      "description": "Verified portable isolation badge and Full GPU fit indicator.",
+      "html": "<span class=\"ds-seal-verified\">Zero trace</span>",
+      "css": ".ds-seal-verified { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 9999px; border: 1px solid rgba(75, 168, 132, 0.36); background: rgba(75, 168, 132, 0.14); color: #85D9B8; font-family: 'IBM Plex Sans', sans-serif; font-size: 11px; font-weight: 500; }"
+    },
+    {
+      "name": "Slate Input Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Recessed search and parameter input inside panels.",
+      "html": "<input class=\"ds-input\" value=\"\" placeholder=\"Filter logs...\" />",
+      "css": ".ds-input { height: 36px; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(236, 234, 228, 0.13); background: #161A20; color: #ECEAE4; font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; outline: none; transition: border-color 150ms ease; } .ds-input::placeholder { color: #8E97A6; } .ds-input:focus { border-color: rgba(224, 138, 72, 0.38); }"
+    },
+    {
+      "name": "Elevated Studio Card",
+      "kind": "card",
+      "refersTo": "card-surface",
+      "description": "Elevated matte slate surface for USB model entries and telemetry cards.",
+      "html": "<div class=\"ds-card\"><h4>Gemma-4 E2B IT</h4><p>All 35 layers fit in GPU memory budget.</p></div>",
+      "css": ".ds-card { padding: 20px; border-radius: 16px; border: 1px solid rgba(236, 234, 228, 0.13); background: #212731; color: #ECEAE4; font-family: 'IBM Plex Sans', sans-serif; } .ds-card h4 { margin: 0 0 6px 0; font-size: 14px; font-weight: 600; } .ds-card p { margin: 0; font-size: 12px; color: #B4BBC7; }"
+    },
+    {
+      "name": "NavRail Item (Active)",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Primary vertical workspace tab inside the recessed 74px NavRail.",
+      "html": "<button class=\"ds-nav-active\">Chat</button>",
+      "css": ".ds-nav-active { width: 58px; padding: 10px 4px; border-radius: 12px; border: 1px solid rgba(224, 138, 72, 0.38); background: #212731; color: #ECEAE4; font-family: 'IBM Plex Sans', sans-serif; font-size: 11px; font-weight: 500; text-align: center; box-shadow: 0 6px 14px -8px rgba(0, 0, 0, 0.6); cursor: pointer; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Nordic Architectural Slate",
+    "overview": "PARE is a portable Windows desktop workspace built for long, focused sessions on borrowed or personal machines. Instead of pitch-black hacker-terminal boxes or glowing neon borders, the interface relies on a four-tier progression of matte smoked slate surfaces, warm off-white stone typography, brushed copper-amber strictly for human intent, and muted Nordic spruce strictly for verified zero-trace readiness.\n\nEvery workspace region separates through deliberate matte depth and subtle hairline borders (rgba(236, 234, 228, 0.08-0.22)), keeping everyday controls plain-English and approachable while exposing tabular GPU, RAM, GGUF, and throughput measurements cleanly on demand.",
+    "keyCharacteristics": [
+      "Four-tier smoked slate tonal layering without visual mud or pitch-black glare.",
+      "Offline-bundled IBM Plex Sans for UI copy in sentence case, paired with JetBrains Mono strictly for file paths, metrics, and log telemetry.",
+      "Unified TopBar and Live Drive & Memory Ribbon (StatusBar) that keep portable root path, zero-trace state, GPU/RAM bars, live tok/s, and Safe unplug persistently visible without duplicate chrome.",
+      "Accessible inactive/disabled states (>= 4.5:1 contrast) using explicit slate tokens instead of low-opacity dimming."
+    ],
+    "rules": [
+      {
+        "name": "The Single-Signal Accent Rule",
+        "body": "Copper-amber belongs strictly to user-triggered actions and active focus; never apply it to passive telemetry or success badges, which belong to Nordic spruce.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Data Rule",
+        "body": "Numeric telemetry and progress counters always set tabular-nums so streaming tok/s and memory gauges never jitter horizontally.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flush Divider Rule",
+        "body": "Inside bg-[var(--bg-panel)] cards, internal sections separate with border-t hairlines and divide-y lists rather than nesting bordered sub-cards inside cards.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep UI labels, section headings, and buttons in natural sentence case (IBM Plex Sans), reserving JetBrains Mono for paths, numbers, and code.",
+      "Do pair every semantic color state with clear text or @phosphor-icons/react icons (never color alone).",
+      "Do associate every <label> with its control via htmlFor/id and use native <button> elements for selectable list items."
+    ],
+    "donts": [
+      "Don't place uppercase eyebrow/kicker labels above headings.",
+      "Don't add one-sided accent bars (border-l-2) on rounded boxes or nest bordered cards inside bordered panels.",
+      "Don't dim disabled placeholders or buttons below 4.5:1 contrast with opacity-* utilities, and never use animate-bounce or zero-offset neon glows."
+    ]
+  }
+}

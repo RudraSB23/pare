@@ -52,9 +52,7 @@ export function SetupWizardModal() {
 
   const starterChoices = useMemo(() => {
     return recommendations
-      .filter(
-        (m) => m.category !== "image" && m.fit.tier !== "wont_fit"
-      )
+      .filter((m) => m.category !== "image" && m.fit.tier !== "wont_fit")
       .slice(0, 5);
   }, [recommendations]);
 
@@ -65,7 +63,6 @@ export function SetupWizardModal() {
     setInstallSd(false);
     setSetupError(null);
     if (setupStatus.local_model_count === 0 && starterChoices.length > 0) {
-      // Pick a compact fast starter (~2-3 GB) by default
       const compact =
         starterChoices.find((m) => m.approx_size_bytes <= 3_000_000_000) ??
         starterChoices[0];
@@ -167,19 +164,29 @@ export function SetupWizardModal() {
       : 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="w-full max-w-xl bg-[#111317] border border-[#282D38] rounded-xl shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#232730] flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <HardDrive size={18} className="text-emerald-400" weight="duotone" />
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="setup-wizard-title"
+        className="w-full max-w-xl bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-2xl shadow-[var(--shadow-elevated)] overflow-hidden"
+      >
+        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <span className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-border)] inline-flex items-center justify-center shrink-0">
+              <HardDrive size={17} className="text-[var(--accent)]" weight="duotone" />
+            </span>
             <div>
-              <h2 className="text-sm font-semibold text-[#F3F4F6]">
+              <h2
+                id="setup-wizard-title"
+                className="text-sm font-semibold text-[var(--text-primary)]"
+              >
                 {setupStatus.needs_setup
-                  ? "Welcome to PARE — First-Time Setup"
-                  : "Setup & AI Engines"}
+                  ? "Welcome to PARE — First-time setup"
+                  : "Setup & AI engines"}
               </h2>
-              <p className="text-[11px] font-mono text-[#8A94A6]">
-                Installing directly into {setupStatus.portable_root}
+              <p className="text-[11px] font-mono text-[var(--text-muted)]">
+                Installing inside {setupStatus.portable_root}
               </p>
             </div>
           </div>
@@ -187,7 +194,8 @@ export function SetupWizardModal() {
           {phase !== "running" && (
             <button
               onClick={() => setOpen(false)}
-              className="text-[#8A94A6] hover:text-white cursor-pointer"
+              aria-label="Close setup wizard"
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer p-1 rounded-md"
               title="Close"
             >
               <X size={17} />
@@ -197,32 +205,38 @@ export function SetupWizardModal() {
 
         <div className="p-5 space-y-4 text-xs">
           {setupError && (
-            <div className="p-3 rounded-lg bg-red-950/60 border border-red-500/35 text-red-200 flex items-start gap-2">
-              <WarningCircle size={16} className="text-red-400 shrink-0 mt-0.5" />
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger-border)] text-[var(--danger-text)] flex items-start gap-2.5"
+            >
+              <WarningCircle
+                size={16}
+                className="text-[var(--danger)] shrink-0 mt-0.5"
+              />
               <span className="font-mono text-[11px] break-all">{setupError}</span>
             </div>
           )}
 
           {phase === "config" && (
             <>
-              <p className="text-[#9CA3AF] leading-relaxed">
+              <p className="text-[var(--text-secondary)] leading-relaxed">
                 {setupStatus.needs_setup
-                  ? "It looks like this folder only has PARE.exe so far. PARE can automatically download the AI engines onto your drive so you’re ready to run locally."
-                  : "Check or install missing AI runtime engines onto this drive."}
+                  ? "It looks like this folder only has PARE.exe so far. PARE will store its portable engines, models, and app data inside .pare/ on your drive."
+                  : "Check or install missing AI runtime engines inside .pare/ on this drive."}
               </p>
 
               {/* Detected Hardware Summary */}
-              <div className="px-3 py-2 rounded-lg bg-[#0D0F13] border border-[#20242E] flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
-                <span className="text-[#9CA3AF]">
+              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-[var(--text-muted)]">
                   GPU:{" "}
-                  <span className="text-[#E4E7EC]">
+                  <span className="text-[var(--text-primary)] font-medium">
                     {setupStatus.gpu_name ?? "No NVIDIA GPU detected"}
                   </span>
                 </span>
                 {hardware && (
-                  <span className="text-[#9CA3AF]">
+                  <span className="text-[var(--text-muted)]">
                     RAM:{" "}
-                    <span className="text-[#E4E7EC]">
+                    <span className="text-[var(--text-primary)] font-mono tabular-nums">
                       {Math.round(hardware.detected.ram_total_mb / 1024)} GB
                     </span>
                   </span>
@@ -231,115 +245,117 @@ export function SetupWizardModal() {
 
               {/* Engine Checkboxes */}
               <div className="space-y-2">
-                <div className="text-[11px] font-mono text-[#8A94A6]">
-                  1. CHOOSE AI ENGINES TO INSTALL
+                <div className="text-xs font-medium text-[var(--text-secondary)]">
+                  1. Choose AI engines to install
                 </div>
 
-                <label className="flex items-start justify-between gap-3 p-3 rounded-lg bg-[#161920] border border-[#252B36] cursor-pointer">
-                  <div className="flex items-start gap-2.5">
+                <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-default)] hover:border-[var(--border-strong)] cursor-pointer transition-colors">
+                  <div className="flex items-start gap-3">
                     <input
                       type="checkbox"
                       checked={installCpu}
                       onChange={(e) => setInstallCpu(e.target.checked)}
-                      className="mt-0.5 accent-emerald-500"
+                      className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
                     />
-                    <div>
-                      <div className="font-semibold text-[#F3F4F6] flex items-center gap-2">
-                        <Cpu size={14} className="text-sky-400" />
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                        <Cpu size={14} className="text-[var(--sky)]" />
                         Standard CPU Engine (works on any PC)
                       </div>
-                      <div className="text-[11px] text-[#8A94A6]">
+                      <div className="text-[11px] text-[var(--text-secondary)]">
                         Fallback engine (~40 MB). Lets your USB stick run even on
                         laptops without an NVIDIA graphics card.
                       </div>
                     </div>
                   </div>
                   <span
-                    className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-mono ${
+                    className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
                       setupStatus.has_llama_cpu
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : "bg-sky-500/15 text-sky-300"
+                        ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
+                        : "bg-[var(--sky-soft)] border-[var(--sky-border)] text-[var(--sky-text)]"
                     }`}
                   >
-                    {setupStatus.has_llama_cpu ? "INSTALLED" : "RECOMMENDED"}
+                    {setupStatus.has_llama_cpu ? "Installed" : "Recommended"}
                   </span>
                 </label>
 
-                <label className="flex items-start justify-between gap-3 p-3 rounded-lg bg-[#161920] border border-[#252B36] cursor-pointer">
-                  <div className="flex items-start gap-2.5">
+                <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-default)] hover:border-[var(--border-strong)] cursor-pointer transition-colors">
+                  <div className="flex items-start gap-3">
                     <input
                       type="checkbox"
                       checked={installCuda}
                       onChange={(e) => setInstallCuda(e.target.checked)}
-                      className="mt-0.5 accent-emerald-500"
+                      className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
                     />
-                    <div>
-                      <div className="font-semibold text-[#F3F4F6] flex items-center gap-2">
-                        <Sparkle size={14} className="text-emerald-400" />
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                        <Sparkle size={14} className="text-[var(--spruce)]" />
                         NVIDIA GPU Engine + CUDA Libraries
                       </div>
-                      <div className="text-[11px] text-[#8A94A6]">
+                      <div className="text-[11px] text-[var(--text-secondary)]">
                         Makes AI 5–10x faster on NVIDIA GPUs (~550 MB). Includes
                         portable CUDA DLLs so nothing installs on Windows.
                       </div>
                     </div>
                   </div>
                   <span
-                    className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-mono ${
-                      setupStatus.has_llama_cuda
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : setupStatus.has_nvidia_gpu
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : "bg-[#222630] text-[#8A94A6]"
+                    className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                      setupStatus.has_llama_cuda || setupStatus.has_nvidia_gpu
+                        ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
+                        : "bg-[var(--bg-control)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                     }`}
                   >
                     {setupStatus.has_llama_cuda
-                      ? "INSTALLED"
+                      ? "Installed"
                       : setupStatus.has_nvidia_gpu
-                      ? "GPU DETECTED"
-                      : "OPTIONAL"}
+                      ? "GPU detected"
+                      : "Optional"}
                   </span>
                 </label>
 
-                <label className="flex items-start justify-between gap-3 p-3 rounded-lg bg-[#161920] border border-[#252B36] cursor-pointer">
-                  <div className="flex items-start gap-2.5">
+                <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-default)] hover:border-[var(--border-strong)] cursor-pointer transition-colors">
+                  <div className="flex items-start gap-3">
                     <input
                       type="checkbox"
                       checked={installSd}
                       onChange={(e) => setInstallSd(e.target.checked)}
-                      className="mt-0.5 accent-emerald-500"
+                      className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
                     />
-                    <div>
-                      <div className="font-semibold text-[#F3F4F6] flex items-center gap-2">
-                        <ImageSquare size={14} className="text-amber-300" />
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                        <ImageSquare size={14} className="text-[var(--accent)]" />
                         Image Creator Engine (Stable Diffusion)
                       </div>
-                      <div className="text-[11px] text-[#8A94A6]">
+                      <div className="text-[11px] text-[var(--text-secondary)]">
                         Optional offline AI image generator for NVIDIA GPUs.
                       </div>
                     </div>
                   </div>
                   <span
-                    className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-mono ${
+                    className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
                       setupStatus.has_sd_cuda
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : "bg-[#222630] text-[#8A94A6]"
+                        ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
+                        : "bg-[var(--bg-control)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
                     }`}
                   >
-                    {setupStatus.has_sd_cuda ? "INSTALLED" : "OPTIONAL"}
+                    {setupStatus.has_sd_cuda ? "Installed" : "Optional"}
                   </span>
                 </label>
               </div>
 
               {/* Starter Model Picker */}
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-mono text-[#8A94A6]">
-                  2. OPTIONAL STARTER AI MODEL (HUGGING FACE)
+                <label
+                  htmlFor="starter-model-select"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  2. Optional starter AI model (Hugging Face)
                 </label>
                 <select
+                  id="starter-model-select"
                   value={selectedModelId}
                   onChange={(e) => setSelectedModelId(e.target.value)}
-                  className="w-full h-9 bg-[#161920] border border-[#282D38] rounded-md px-2.5 text-xs font-mono text-[#E4E7EC]"
+                  className="w-full h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-lg px-3 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
                 >
                   <option value="none">Skip — I already have models or will pick later</option>
                   {starterChoices.map((m) => (
@@ -351,19 +367,19 @@ export function SetupWizardModal() {
                 </select>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#20242E]">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-subtle)]">
                 <button
                   onClick={() => setOpen(false)}
-                  className="px-3 py-2 rounded-md border border-[#2B313E] text-[#D1D5DB] hover:bg-[#1A1E26] cursor-pointer"
+                  className="px-3.5 py-2 rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card)] cursor-pointer transition-colors"
                 >
                   Skip for now
                 </button>
                 <button
                   onClick={handleStart}
-                  className="px-4 py-2 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#07100C] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <DownloadSimple size={15} weight="bold" />
-                  Start Automatic Setup
+                  Start automatic setup
                 </button>
               </div>
             </>
@@ -371,39 +387,43 @@ export function SetupWizardModal() {
 
           {phase === "running" && (
             <div className="py-3 space-y-4">
-              <div className="flex items-center gap-3">
-                <CircleNotch
-                  size={22}
-                  className="animate-spin text-emerald-400 shrink-0"
-                />
-                <div>
-                  <div className="text-[11px] font-mono text-emerald-400 uppercase">
-                    Step {stageInfo.step} of {stageInfo.total}
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <CircleNotch
+                    size={22}
+                    className="animate-spin text-[var(--accent)] shrink-0"
+                  />
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--text-primary)]">
+                      {stageInfo.label}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      {stageInfo.detail}
+                    </div>
                   </div>
-                  <div className="text-sm font-semibold text-[#F3F4F6]">
-                    {stageInfo.label}
-                  </div>
-                  <div className="text-[11px] text-[#8A94A6]">{stageInfo.detail}</div>
                 </div>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
+                  Step {stageInfo.step} / {stageInfo.total}
+                </span>
               </div>
 
               {dlProgress ? (
                 dlProgress.extracting ? (
                   <div className="space-y-2">
-                    <div className="text-[11px] font-mono text-amber-300">
+                    <div className="text-xs font-medium text-[var(--ochre-text)]">
                       {dlProgress.label}
                     </div>
-                    <div className="h-2 rounded-full bg-[#1C2029] overflow-hidden">
-                      <div className="h-full bg-amber-400 pare-progress-indeterminate" />
+                    <div className="h-2 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+                      <div className="h-full bg-[var(--ochre)] pare-progress-indeterminate" />
                     </div>
                   </div>
                 ) : (
                   <div className="space-y-2">
                     <div className="flex justify-between text-[11px] font-mono">
-                      <span className="text-[#D1D5DB] truncate max-w-[260px]">
+                      <span className="text-[var(--text-primary)] truncate max-w-[260px]">
                         {dlProgress.label}
                       </span>
-                      <span className="text-emerald-400">
+                      <span className="text-[var(--spruce-text)] tabular-nums">
                         {dlProgress.total > 0 ? `${pct.toFixed(0)}% · ` : ""}
                         {formatBytes(dlProgress.downloaded)}
                         {dlProgress.total > 0
@@ -411,30 +431,30 @@ export function SetupWizardModal() {
                           : ""}
                       </span>
                     </div>
-                    <div className="h-2 rounded-full bg-[#1C2029] overflow-hidden">
+                    <div className="h-2 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
                       <div
-                        className="h-full bg-emerald-500 transition-all duration-200"
+                        className="h-full bg-[var(--accent)] transition-all duration-200"
                         style={{ width: `${dlProgress.total > 0 ? pct : 35}%` }}
                       />
                     </div>
-                    <div className="flex justify-between text-[11px] font-mono text-[#6B7280]">
+                    <div className="flex justify-between text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
                       <span>{formatSpeed(dlProgress.speed)}</span>
-                      <span>ETA: {formatEta(dlProgress.eta)}</span>
+                      <span>ETA {formatEta(dlProgress.eta)}</span>
                     </div>
                   </div>
                 )
               ) : (
-                <div className="h-2 rounded-full bg-[#1C2029] overflow-hidden">
-                  <div className="h-full bg-emerald-400 pare-progress-indeterminate" />
+                <div className="h-2 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+                  <div className="h-full bg-[var(--accent)] pare-progress-indeterminate" />
                 </div>
               )}
 
               <div className="flex justify-end pt-2">
                 <button
                   onClick={() => api.cancelSetup()}
-                  className="px-3.5 py-1.5 rounded-md bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 font-medium cursor-pointer"
+                  className="px-3.5 py-2 rounded-lg bg-[var(--danger-soft)] hover:bg-[rgba(224,90,90,0.24)] border border-[var(--danger-border)] text-[var(--danger-text)] font-medium cursor-pointer transition-colors"
                 >
-                  Cancel Setup
+                  Cancel setup
                 </button>
               </div>
             </div>
@@ -442,19 +462,19 @@ export function SetupWizardModal() {
 
           {phase === "done" && summary && (
             <div className="space-y-4">
-              <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-start gap-3">
+              <div className="p-4 rounded-xl bg-[var(--spruce-soft)] border border-[var(--spruce-border)] flex items-start gap-3">
                 <CheckCircle
                   size={22}
                   weight="fill"
-                  className="text-emerald-400 shrink-0"
+                  className="text-[var(--spruce)] shrink-0"
                 />
                 <div className="space-y-1">
-                  <div className="text-sm font-semibold text-emerald-300">
-                    Setup Complete!
+                  <div className="text-sm font-semibold text-[var(--spruce-text)]">
+                    Setup complete
                   </div>
-                  <p className="text-[#B8C4BB] leading-relaxed">
+                  <p className="text-[var(--text-primary)] leading-relaxed">
                     Everything is installed inside{" "}
-                    <span className="font-mono text-white">
+                    <span className="font-mono font-semibold">
                       {setupStatus.portable_root}
                     </span>
                     . Your portable AI drive is ready.
@@ -462,27 +482,39 @@ export function SetupWizardModal() {
                 </div>
               </div>
 
-              <div className="bg-[#0D0F13] border border-[#20242E] rounded-lg p-3 space-y-1.5 font-mono text-[11px]">
+              <div className="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl p-3.5 space-y-1.5 text-xs">
                 {summary.cpu && (
-                  <div className="text-emerald-400">✓ Standard CPU Engine ready</div>
+                  <div className="flex items-center gap-2 text-[var(--spruce-text)]">
+                    <CheckCircle size={14} weight="fill" />
+                    <span>Standard CPU Engine ready</span>
+                  </div>
                 )}
                 {summary.cuda && (
-                  <div className="text-emerald-400">✓ NVIDIA GPU Engine ready</div>
+                  <div className="flex items-center gap-2 text-[var(--spruce-text)]">
+                    <CheckCircle size={14} weight="fill" />
+                    <span>NVIDIA GPU Engine ready</span>
+                  </div>
                 )}
                 {summary.sd && (
-                  <div className="text-emerald-400">✓ Image Creator Engine ready</div>
+                  <div className="flex items-center gap-2 text-[var(--spruce-text)]">
+                    <CheckCircle size={14} weight="fill" />
+                    <span>Image Creator Engine ready</span>
+                  </div>
                 )}
                 {summary.model && (
-                  <div className="text-emerald-400">✓ Starter AI model downloaded</div>
+                  <div className="flex items-center gap-2 text-[var(--spruce-text)]">
+                    <CheckCircle size={14} weight="fill" />
+                    <span>Starter AI model downloaded</span>
+                  </div>
                 )}
               </div>
 
               <div className="flex justify-end">
                 <button
                   onClick={() => setOpen(false)}
-                  className="px-4 py-2 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#07100C] font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-semibold cursor-pointer transition-colors"
                 >
-                  Start Using PARE
+                  Start using PARE
                 </button>
               </div>
             </div>

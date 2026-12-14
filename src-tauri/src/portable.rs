@@ -36,24 +36,36 @@ pub fn resolve_portable_root() -> PathBuf {
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    // Production / USB stick mode: runtimes/ or models/ sits right beside the executable.
-    if exe_dir.join("runtimes").is_dir() || exe_dir.join("models").is_dir() {
+    // Production / USB stick mode: .pare/ (or legacy runtimes/ or models/) sits right beside the executable.
+    if exe_dir.join(".pare").is_dir()
+        || exe_dir.join("runtimes").is_dir()
+        || exe_dir.join("models").is_dir()
+    {
         return exe_dir;
     }
 
     // Development mode (`cargo tauri dev` runs from src-tauri/target/debug): walk up ancestors.
-    for ancestor in exe_dir.ancestors() {
-        if ancestor.join("runtimes").is_dir()
-            || (ancestor.join("src-tauri").is_dir() && ancestor.join("models").is_dir())
-        {
-            return ancestor.to_path_buf();
-        }
-    }
-
-    if let Ok(cwd) = std::env::current_dir() {
-        for ancestor in cwd.ancestors() {
-            if ancestor.join("runtimes").is_dir() || ancestor.join("models").is_dir() {
+    let in_cargo_target = exe_dir.ancestors().any(|a| {
+        a.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("target"))
+            && a.parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("src-tauri"))
+    });
+    if cfg!(debug_assertions) || in_cargo_target {
+        for ancestor in exe_dir.ancestors() {
+            if ancestor.join("src-tauri").is_dir() {
                 return ancestor.to_path_buf();
+            }
+        }
+
+        if let Ok(cwd) = std::env::current_dir() {
+            for ancestor in cwd.ancestors() {
+                if ancestor.join("src-tauri").is_dir() {
+                    return ancestor.to_path_buf();
+                }
             }
         }
     }
@@ -70,9 +82,9 @@ impl PortablePaths {
             cuda_cache_dir: pare_dir.join("cuda_cache"),
             hf_cache_dir: pare_dir.join("hf_cache"),
             db_path: pare_dir.join("pare.db"),
-            models_dir: root.join("models"),
-            runtimes_dir: root.join("runtimes"),
-            outputs_dir: root.join("outputs"),
+            models_dir: pare_dir.join("models"),
+            runtimes_dir: pare_dir.join("runtimes"),
+            outputs_dir: pare_dir.join("outputs"),
             pare_dir,
             root,
         }
@@ -85,6 +97,7 @@ impl PortablePaths {
             &self.temp_dir,
             &self.cuda_cache_dir,
             &self.hf_cache_dir,
+            &self.runtimes_dir,
             &self.models_dir,
             &self.models_dir.join("text"),
             &self.models_dir.join("vision"),
@@ -98,10 +111,53 @@ impl PortablePaths {
     }
 }
 
+fn move_dir_contents(src: &Path, dst: &Path) {
+    let _ = fs::create_dir_all(dst);
+    let Ok(entries) = fs::read_dir(src) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let entry_path = entry.path();
+        let target = dst.join(entry.file_name());
+        if entry_path.is_dir() {
+            if !target.exists() {
+                if fs::rename(&entry_path, &target).is_ok() {
+                    continue;
+                }
+            }
+            move_dir_contents(&entry_path, &target);
+            let _ = fs::remove_dir(&entry_path);
+        } else if !target.exists() {
+            let _ = fs::rename(&entry_path, &target);
+        }
+    }
+}
+
+/// Automatically moves legacy top-level `models/`, `runtimes/`, and `outputs/`
+/// directories into `.pare/` on existing portable drives without overwriting
+/// existing `.pare/` files.
+pub fn migrate_legacy_root_dirs(paths: &PortablePaths) {
+    for (legacy_dir, new_dir) in [
+        (paths.root.join("models"), paths.models_dir.clone()),
+        (paths.root.join("runtimes"), paths.runtimes_dir.clone()),
+        (paths.root.join("outputs"), paths.outputs_dir.clone()),
+    ] {
+        if legacy_dir.is_dir() {
+            move_dir_contents(&legacy_dir, &new_dir);
+            let _ = fs::remove_dir(&legacy_dir);
+        }
+    }
+}
+
 pub fn init_isolation() -> PortablePaths {
     let root = resolve_portable_root();
     let paths = PortablePaths::from_root(root);
     let _ = paths.ensure_dirs();
+
+    // Never touch top-level models/runtimes/outputs inside a source checkout.
+    if !paths.root.join("src-tauri").is_dir() {
+        migrate_legacy_root_dirs(&paths);
+    }
 
     // Redirect WebView2, temp files, CUDA JIT cache, and HF cache onto the portable root
     // BEFORE WebView2 or any child runtime is initialized.
@@ -221,6 +277,82 @@ mod tests {
         let status = get_isolation_status(&paths, false);
         assert!(status.zero_trace_verified);
         assert!(status.redirected_env_vars["TEMP"].contains(".pare"));
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn all_portable_paths_live_inside_pare_dir() {
+        let temp_root = std::env::temp_dir().join(format!("pare_layout_{}", uuid::Uuid::new_v4()));
+        let paths = PortablePaths::from_root(temp_root.clone());
+        paths.ensure_dirs().expect("dirs created");
+
+        for p in [
+            &paths.models_dir,
+            &paths.runtimes_dir,
+            &paths.outputs_dir,
+            &paths.webview_dir,
+            &paths.temp_dir,
+            &paths.cuda_cache_dir,
+            &paths.hf_cache_dir,
+            &paths.db_path,
+        ] {
+            assert!(
+                p.starts_with(&paths.pare_dir),
+                "{} should live inside {}",
+                p.display(),
+                paths.pare_dir.display()
+            );
+        }
+
+        // Verify ephemeral cache wipe leaves models, runtimes, and outputs intact.
+        let model_file = paths.models_dir.join("text").join("keep.gguf");
+        let runtime_file = paths.runtimes_dir.join("llama-cpu").join("llama-server.exe");
+        let output_file = paths.outputs_dir.join("keep.png");
+        let temp_file = paths.temp_dir.join("scratch.tmp");
+        fs::create_dir_all(runtime_file.parent().unwrap()).unwrap();
+        fs::write(&model_file, b"m").unwrap();
+        fs::write(&runtime_file, b"r").unwrap();
+        fs::write(&output_file, b"o").unwrap();
+        fs::write(&temp_file, b"t").unwrap();
+
+        let freed = wipe_ephemeral_caches(&paths).expect("wipe caches");
+        assert!(freed >= 1);
+        assert!(!temp_file.exists());
+        assert!(model_file.exists());
+        assert!(runtime_file.exists());
+        assert!(output_file.exists());
+
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn migrates_legacy_root_dirs_into_pare() {
+        let temp_root = std::env::temp_dir().join(format!("pare_migrate_{}", uuid::Uuid::new_v4()));
+        let legacy_model = temp_root.join("models").join("vision").join("demo.gguf");
+        let legacy_runtime = temp_root.join("runtimes").join("llama-cpu").join("llama-server.exe");
+        let legacy_output = temp_root.join("outputs").join("pic.png");
+        fs::create_dir_all(legacy_model.parent().unwrap()).unwrap();
+        fs::create_dir_all(legacy_runtime.parent().unwrap()).unwrap();
+        fs::create_dir_all(legacy_output.parent().unwrap()).unwrap();
+        fs::write(&legacy_model, b"gguf").unwrap();
+        fs::write(&legacy_runtime, b"exe").unwrap();
+        fs::write(&legacy_output, b"png").unwrap();
+
+        let paths = PortablePaths::from_root(temp_root.clone());
+        paths.ensure_dirs().expect("dirs created");
+        migrate_legacy_root_dirs(&paths);
+
+        assert!(paths.models_dir.join("vision").join("demo.gguf").is_file());
+        assert!(paths
+            .runtimes_dir
+            .join("llama-cpu")
+            .join("llama-server.exe")
+            .is_file());
+        assert!(paths.outputs_dir.join("pic.png").is_file());
+        assert!(!temp_root.join("models").exists());
+        assert!(!temp_root.join("runtimes").exists());
+        assert!(!temp_root.join("outputs").exists());
+
         let _ = fs::remove_dir_all(&temp_root);
     }
 }

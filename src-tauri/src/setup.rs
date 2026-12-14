@@ -188,7 +188,7 @@ pub fn check_setup_status(paths: &PortablePaths, detected: &DetectedHardware) ->
         has_nvidia_gpu,
         gpu_name,
         local_model_count,
-        portable_root: paths.root.to_string_lossy().to_string(),
+        portable_root: paths.pare_dir.to_string_lossy().to_string(),
     }
 }
 
@@ -587,7 +587,7 @@ pub async fn run_full_setup(
         .await?;
 
         let _ = channel.send(SetupProgressEvent::Extracting {
-            label: "Extracting CPU engine to runtimes/llama-cpu/...".to_string(),
+            label: "Extracting CPU engine to .pare/runtimes/llama-cpu/...".to_string(),
         });
         let dest = paths.runtimes_dir.join("llama-cpu");
         let zp = zip_path.clone();
@@ -628,7 +628,7 @@ pub async fn run_full_setup(
         .await?;
 
         let _ = channel.send(SetupProgressEvent::Extracting {
-            label: "Extracting GPU engine to runtimes/llama-cuda/...".to_string(),
+            label: "Extracting GPU engine to .pare/runtimes/llama-cuda/...".to_string(),
         });
         let mz = main_zip.clone();
         let d1 = dest.clone();
@@ -694,7 +694,7 @@ pub async fn run_full_setup(
         .await?;
 
         let _ = channel.send(SetupProgressEvent::Extracting {
-            label: "Extracting Image engine to runtimes/sd-cuda/...".to_string(),
+            label: "Extracting Image engine to .pare/runtimes/sd-cuda/...".to_string(),
         });
         let sz = sd_zip.clone();
         let d1 = dest.clone();

@@ -1,4 +1,5 @@
 import {
+  ArrowCounterClockwise,
   ArrowSquareOut,
   Brain,
   CaretDown,
@@ -27,6 +28,7 @@ interface Props {
   isStreaming?: boolean;
   toolStatus?: string | null;
   sources?: WebSearchResult[];
+  onRetry?: () => void;
 }
 
 function splitAttachedFiles(raw: string): {
@@ -54,6 +56,7 @@ export function MessageBubble({
   isStreaming = false,
   toolStatus = null,
   sources = [],
+  onRetry,
 }: Props) {
   const [thinkOpen, setThinkOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -68,11 +71,12 @@ export function MessageBubble({
     const parsed = splitAttachedFiles(content);
     return (
       <div className="flex justify-end">
-        <div className="max-w-[78%] rounded-xl bg-[#181C24] border border-[#282F3D] px-4 py-3 space-y-2">
-          <div className="flex items-center gap-2 text-[11px] font-mono text-[#8A94A6]">
-            <User size={13} className="text-emerald-400" />
-            <span>YOU</span>
+        <div className="max-w-[76%] rounded-2xl rounded-tr-sm bg-[var(--bg-card)] border border-[var(--border-default)] px-4 py-3 space-y-2.5 shadow-[0_6px_18px_-10px_rgba(0,0,0,0.45)]">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+            <User size={13} className="text-[var(--accent)]" />
+            <span>You</span>
           </div>
+
           {images.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {images.map((src, i) => (
@@ -80,17 +84,18 @@ export function MessageBubble({
                   key={i}
                   src={src}
                   alt="Attached input"
-                  className="max-h-48 rounded-lg border border-[#2D3444] object-contain bg-black/30"
+                  className="max-h-48 rounded-lg border border-[var(--border-default)] object-contain bg-[var(--bg-code)]"
                 />
               ))}
             </div>
           )}
+
           {parsed.files.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {parsed.files.map((f, i) => (
                 <span
                   key={i}
-                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#11141A] border border-[#2A3242] text-[11px] font-mono text-emerald-300"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--bg-panel)] border border-[var(--border-default)] text-xs font-mono text-[var(--spruce-text)]"
                 >
                   <FileText size={13} />
                   {f.name}
@@ -98,8 +103,9 @@ export function MessageBubble({
               ))}
             </div>
           )}
+
           {parsed.text && (
-            <div className="text-sm text-[#F3F4F6] whitespace-pre-wrap leading-relaxed">
+            <div className="text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
               {parsed.text}
             </div>
           )}
@@ -124,16 +130,20 @@ export function MessageBubble({
 
   return (
     <div className="flex justify-start">
-      <div className="w-full max-w-[88%] rounded-xl bg-[#111317] border border-[#232730] px-4 py-3.5 space-y-2.5 group">
+      <div className="w-full rounded-2xl bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-5 py-4 space-y-3 group">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[11px] font-mono text-[#8A94A6]">
-            <Cpu size={13} className="text-emerald-400" />
-            <span className="text-emerald-400 font-semibold">PARE</span>
+          <div className="flex items-center gap-2 text-xs">
+            <span className="w-5 h-5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] inline-flex items-center justify-center">
+              <Cpu size={12} className="text-[var(--accent)]" />
+            </span>
+            <span className="font-semibold text-[var(--text-primary)]">PARE</span>
             {isStreaming && (
-              <span className="text-amber-300 animate-pulse">WRITING...</span>
+              <span className="text-[11px] font-medium text-[var(--ochre-text)] animate-pulse">
+                Writing...
+              </span>
             )}
             {tokensPerSec !== null && tokensPerSec !== undefined && tokensPerSec > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-[#171B22] border border-[#252B36] text-emerald-300 text-[10px]">
+              <span className="px-2 py-0.5 rounded-full bg-[var(--spruce-soft)] border border-[var(--spruce-border)] text-[var(--spruce-text)] font-mono tabular-nums text-[11px]">
                 {tokensPerSec.toFixed(1)} tok/s
                 {!isStreaming && completionTokens ? ` · ${completionTokens} tok` : ""}
               </span>
@@ -141,53 +151,65 @@ export function MessageBubble({
           </div>
 
           {!isStreaming && cleanContent && (
-            <button
-              onClick={handleCopy}
-              className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 text-[11px] font-mono text-[#8A94A6] hover:text-white cursor-pointer"
-            >
-              {copied ? (
-                <>
-                  <Check size={13} className="text-emerald-400" />
-                  Copied
-                </>
-              ) : (
-                <>
-                  <Copy size={13} />
-                  Copy
-                </>
+            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+              {onRetry && (
+                <button
+                  onClick={onRetry}
+                  title="Regenerate reply"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-[var(--bg-card)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <ArrowCounterClockwise size={13} />
+                  Retry
+                </button>
               )}
-            </button>
+              <button
+                onClick={handleCopy}
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-[var(--bg-card)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {copied ? (
+                  <>
+                    <Check size={13} className="text-[var(--spruce)]" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy size={13} />
+                    Copy
+                  </>
+                )}
+              </button>
+            </div>
           )}
         </div>
 
         {toolStatus && (
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-sky-500/10 border border-sky-500/25 text-xs text-sky-300 font-mono">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[var(--sky-soft)] border border-[var(--sky-border)] text-xs text-[var(--sky-text)]">
             <CircleNotch size={13} className="animate-spin shrink-0" />
-            <span className="truncate max-w-[420px]">{toolStatus}</span>
+            <span className="truncate max-w-[440px]">{toolStatus}</span>
           </div>
         )}
 
         {parsedReasoning && (
-          <div className="rounded-lg border border-[#242934] bg-[#0D0F13] overflow-hidden">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
             <button
               onClick={() => setThinkOpen((v) => !v)}
-              className="w-full px-3 py-1.5 flex items-center justify-between text-[11px] font-mono text-[#9CA3AF] hover:text-white cursor-pointer"
+              className="w-full px-3.5 py-2 flex items-center justify-between text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
-              <span className="inline-flex items-center gap-1.5">
-                <Brain size={13} className="text-emerald-400" />
-                AI Thinking Steps
+              <span className="inline-flex items-center gap-2">
+                <Brain size={14} className="text-[var(--accent)]" />
+                AI thinking steps
               </span>
-              {thinkOpen ? <CaretDown size={12} /> : <CaretRight size={12} />}
+              {thinkOpen ? <CaretDown size={13} /> : <CaretRight size={13} />}
             </button>
             {thinkOpen && (
-              <div className="px-3 pb-2.5 pt-1 text-xs font-mono text-[#8A94A6] whitespace-pre-wrap border-t border-[#1D212A] max-h-60 overflow-y-auto">
+              <div className="px-3.5 pb-3 pt-2 text-xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap border-t border-[var(--border-subtle)] max-h-60 overflow-y-auto leading-relaxed">
                 {parsedReasoning}
               </div>
             )}
           </div>
         )}
 
-        <div className="pare-markdown text-sm text-[#E4E7EC]">
+        <div className="pare-markdown text-[14.5px] text-[var(--text-primary)]">
           {cleanContent ? (
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
@@ -197,22 +219,22 @@ export function MessageBubble({
             </ReactMarkdown>
           ) : isStreaming && !toolStatus ? (
             <div className="space-y-2 py-1">
-              <div className="flex items-center gap-2 text-xs font-mono text-[#8A94A6]">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
                 <span>Generating reply...</span>
               </div>
-              <div className="h-1 w-48 rounded-full bg-[#1B2028] overflow-hidden">
-                <div className="h-full bg-emerald-500/80 rounded-full pare-progress-indeterminate" />
+              <div className="h-1 w-48 rounded-full bg-[var(--bg-control)] overflow-hidden">
+                <div className="h-full bg-[var(--accent)] rounded-full pare-progress-indeterminate" />
               </div>
             </div>
           ) : null}
         </div>
 
         {sources.length > 0 && (
-          <div className="pt-2 border-t border-[#1D212A] space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[#8A94A6]">
-              <Globe size={12} className="text-sky-400" />
-              Web Sources Checked
+          <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <Globe size={13} className="text-[var(--sky)]" />
+              Web sources checked
             </div>
             <div className="flex flex-wrap gap-1.5">
               {sources.map((src, idx) => {
@@ -229,13 +251,13 @@ export function MessageBubble({
                     target="_blank"
                     rel="noreferrer"
                     title={src.snippet || src.url}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#161920] hover:bg-[#1E232D] border border-[#262C38] text-[11px] text-[#D1D5DB] max-w-[240px]"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-control)] border border-[var(--border-default)] text-xs text-[var(--text-primary)] max-w-[260px] transition-colors"
                   >
-                    <span className="text-sky-400 font-mono text-[10px]">
+                    <span className="text-[var(--sky-text)] font-mono tabular-nums text-[11px]">
                       [{idx + 1}]
                     </span>
                     <span className="truncate">{src.title || host}</span>
-                    <ArrowSquareOut size={11} className="text-[#6B7280] shrink-0" />
+                    <ArrowSquareOut size={11} className="text-[var(--text-muted)] shrink-0" />
                   </a>
                 );
               })}

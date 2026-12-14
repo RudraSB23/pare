@@ -18,9 +18,12 @@ use crate::runtime::{EngineKind, RuntimeManager, RuntimeStatus};
 use crate::setup::{
     check_setup_status, run_full_setup, SetupManager, SetupOptions, SetupProgressEvent, SetupStatus,
 };
+use crate::updater::{
+    check_for_updates, download_and_verify_update, spawn_portable_swap_and_restart, AppSettings,
+    UpdateInfo, UpdateManager, UpdateProgressEvent,
+};
 use serde::Serialize;
 use std::fs;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
@@ -33,6 +36,7 @@ pub struct AppState {
     pub downloads: DownloadManager,
     pub chat: ChatController,
     pub setup: SetupManager,
+    pub updater: UpdateManager,
     pub drive_read_mbps: Arc<Mutex<Option<f64>>>,
     pub hw_cache: Arc<Mutex<Option<(Instant, DetectedHardware)>>>,
 }
@@ -144,6 +148,11 @@ pub async fn save_hardware_config_cmd(
     let hw_cache = Arc::clone(&state.hw_cache);
     tokio::task::spawn_blocking(move || {
         db.save_hardware_config(&config)?;
+        let mut app_settings = db.load_app_settings();
+        if app_settings.clear_cache_on_exit != config.clear_cache_on_exit {
+            app_settings.clear_cache_on_exit = config.clear_cache_on_exit;
+            let _ = db.save_app_settings(&app_settings);
+        }
         Ok(current_hardware_snapshot_sync(
             &paths,
             &db,
@@ -291,7 +300,7 @@ pub async fn start_sd_model_cmd(
     let model = models
         .into_iter()
         .find(|m| m.path == model_path && m.kind == ModelKind::Image)
-        .ok_or_else(|| "Selected image model not found in models/image/".to_string())?;
+        .ok_or_else(|| "Selected image model not found in .pare/models/image/".to_string())?;
     state
         .runtime
         .start_sd(&state.paths, &model, &snap.effective, &snap.config)
@@ -428,9 +437,10 @@ pub async fn list_generated_images_cmd(
     state: State<'_, AppState>,
 ) -> Result<Vec<GeneratedImageRecord>, String> {
     let db = Arc::clone(&state.db);
+    let paths = state.paths.clone();
     tokio::task::spawn_blocking(move || {
         let records = db.list_generated_images()?;
-        Ok(attach_data_urls(records))
+        Ok(attach_data_urls(&paths, records))
     })
     .await
     .map_err(|e| format!("Image gallery join error: {e}"))?
@@ -442,7 +452,7 @@ pub fn delete_generated_image_cmd(
     image_id: String,
 ) -> Result<(), String> {
     if let Some(path) = state.db.delete_generated_image(&image_id)? {
-        let p = PathBuf::from(path);
+        let p = crate::image_gen::resolve_output_image_path(&state.paths, &path);
         if p.exists() {
             let _ = fs::remove_file(p);
         }
@@ -518,5 +528,80 @@ pub async fn run_full_setup_cmd(
 #[tauri::command]
 pub async fn cancel_setup_cmd(state: State<'_, AppState>) -> Result<(), String> {
     state.setup.cancel();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_app_version_cmd() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+pub fn get_app_settings_cmd(state: State<'_, AppState>) -> AppSettings {
+    state.db.load_app_settings()
+}
+
+#[tauri::command]
+pub async fn save_app_settings_cmd(
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    let db = Arc::clone(&state.db);
+    tokio::task::spawn_blocking(move || {
+        db.save_app_settings(&settings)?;
+        let mut hw = db.load_hardware_config();
+        if hw.clear_cache_on_exit != settings.clear_cache_on_exit {
+            hw.clear_cache_on_exit = settings.clear_cache_on_exit;
+            let _ = db.save_hardware_config(&hw);
+        }
+        Ok(settings)
+    })
+    .await
+    .map_err(|e| format!("Save app settings join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn check_for_updates_cmd(
+    state: State<'_, AppState>,
+    include_prereleases: Option<bool>,
+) -> Result<UpdateInfo, String> {
+    let pre = include_prereleases.unwrap_or_else(|| state.db.load_app_settings().include_prereleases);
+    check_for_updates(&state.updater, &state.paths, pre).await
+}
+
+#[tauri::command]
+pub async fn download_update_cmd(
+    state: State<'_, AppState>,
+    info: UpdateInfo,
+    on_event: Channel<UpdateProgressEvent>,
+) -> Result<String, String> {
+    match download_and_verify_update(&state.updater, &state.paths, &info, &on_event).await {
+        Ok(path) => Ok(path),
+        Err(err) => {
+            if err != "Update download cancelled." {
+                let _ = on_event.send(UpdateProgressEvent::Error {
+                    message: err.clone(),
+                });
+            }
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn cancel_update_download_cmd(state: State<'_, AppState>) -> Result<(), String> {
+    state.updater.cancel();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn apply_update_and_restart_cmd(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.chat.stop().await;
+    state.runtime.stop_all().await;
+    spawn_portable_swap_and_restart(&state.paths)?;
+    app.exit(0);
     Ok(())
 }
