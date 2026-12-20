@@ -236,6 +236,19 @@ fn path_starts_with_ci(child: &str, root: &Path) -> bool {
 }
 
 pub fn get_isolation_status(paths: &PortablePaths, include_webview_size: bool) -> IsolationStatus {
+    get_isolation_status_with_env(paths, include_webview_size, |k| {
+        std::env::var(k).unwrap_or_default()
+    })
+}
+
+fn get_isolation_status_with_env<F>(
+    paths: &PortablePaths,
+    include_webview_size: bool,
+    env_lookup: F,
+) -> IsolationStatus
+where
+    F: Fn(&str) -> String,
+{
     let keys = [
         "WEBVIEW2_USER_DATA_FOLDER",
         "TEMP",
@@ -246,7 +259,7 @@ pub fn get_isolation_status(paths: &PortablePaths, include_webview_size: bool) -
     let mut env_map = HashMap::new();
     let mut all_inside = true;
     for k in keys {
-        let val = std::env::var(k).unwrap_or_default();
+        let val = env_lookup(k);
         if val.is_empty() || !path_starts_with_ci(&val, &paths.root) {
             all_inside = false;
         }
@@ -295,13 +308,14 @@ mod tests {
         let temp_root = std::env::temp_dir().join(format!("pare_test_{}", uuid::Uuid::new_v4()));
         let paths = PortablePaths::from_root(temp_root.clone());
         paths.ensure_dirs().expect("dirs created");
-        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &paths.webview_dir);
-        std::env::set_var("TEMP", &paths.temp_dir);
-        std::env::set_var("TMP", &paths.temp_dir);
-        std::env::set_var("CUDA_CACHE_PATH", &paths.cuda_cache_dir);
-        std::env::set_var("HF_HOME", &paths.hf_cache_dir);
 
-        let status = get_isolation_status(&paths, false);
+        let status = get_isolation_status_with_env(&paths, false, |k| match k {
+            "WEBVIEW2_USER_DATA_FOLDER" => paths.webview_dir.to_string_lossy().to_string(),
+            "TEMP" | "TMP" => paths.temp_dir.to_string_lossy().to_string(),
+            "CUDA_CACHE_PATH" => paths.cuda_cache_dir.to_string_lossy().to_string(),
+            "HF_HOME" => paths.hf_cache_dir.to_string_lossy().to_string(),
+            _ => String::new(),
+        });
         assert!(status.zero_trace_verified);
         assert!(status.redirected_env_vars["TEMP"].contains(".pare"));
         let _ = fs::remove_dir_all(&temp_root);
