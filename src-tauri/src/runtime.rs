@@ -3,10 +3,11 @@ use crate::hardware::{EffectiveHardware, HardwareConfig};
 use crate::job_object::JobGuard;
 use crate::models::LocalModel;
 use crate::portable::PortablePaths;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -34,6 +35,17 @@ pub enum EnginePhase {
     Ready,
 }
 
+fn default_lora_scale() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveLoraConfig {
+    pub path: String,
+    #[serde(default = "default_lora_scale")]
+    pub scale: f32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RuntimeStatus {
     pub running: bool,
@@ -48,6 +60,7 @@ pub struct RuntimeStatus {
     pub ngl_used: Option<u32>,
     pub ctx_size: Option<u32>,
     pub api_base_url: Option<String>,
+    pub active_loras: Vec<String>,
 }
 
 impl Default for RuntimeStatus {
@@ -65,7 +78,34 @@ impl Default for RuntimeStatus {
             ngl_used: None,
             ctx_size: None,
             api_base_url: None,
+            active_loras: Vec::new(),
         }
+    }
+}
+
+pub fn build_lora_cli_args(loras: &[ActiveLoraConfig]) -> Vec<String> {
+    let valid: Vec<&ActiveLoraConfig> = loras
+        .iter()
+        .filter(|l| !l.path.trim().is_empty())
+        .collect();
+    if valid.is_empty() {
+        return Vec::new();
+    }
+    let all_unit_scale = valid.iter().all(|l| (l.scale - 1.0).abs() < 0.01);
+    if all_unit_scale {
+        let joined = valid
+            .iter()
+            .map(|l| l.path.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        vec!["--lora".to_string(), joined]
+    } else {
+        let joined = valid
+            .iter()
+            .map(|l| format!("{}:{:.2}", l.path, l.scale.clamp(0.05, 2.0)))
+            .collect::<Vec<_>>()
+            .join(",");
+        vec!["--lora-scaled".to_string(), joined]
     }
 }
 
@@ -174,6 +214,7 @@ impl RuntimeManager {
         model: &LocalModel,
         effective: &EffectiveHardware,
         config: &HardwareConfig,
+        loras: &[ActiveLoraConfig],
     ) -> Result<RuntimeStatus, String> {
         self.stop_all().await;
 
@@ -247,6 +288,37 @@ impl RuntimeManager {
             cmd.arg("--no-mmap");
         }
 
+        let canon_models = std::fs::canonicalize(&paths.models_dir)
+            .unwrap_or_else(|_| paths.models_dir.clone());
+        let verified_loras: Vec<ActiveLoraConfig> = loras
+            .iter()
+            .filter_map(|l| {
+                let p = PathBuf::from(&l.path);
+                let canon = std::fs::canonicalize(&p).ok()?;
+                if canon.is_file() && canon.starts_with(&canon_models) {
+                    Some(ActiveLoraConfig {
+                        path: canon.to_string_lossy().to_string(),
+                        scale: l.scale,
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let lora_names: Vec<String> = verified_loras
+            .iter()
+            .filter_map(|l| {
+                PathBuf::from(&l.path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_string())
+            })
+            .collect();
+        let lora_args = build_lora_cli_args(&verified_loras);
+        if !lora_args.is_empty() {
+            cmd.args(&lora_args);
+        }
+
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -254,12 +326,17 @@ impl RuntimeManager {
         Self::push_log(
             &self.logs,
             format!(
-                "[PARE] Launching llama-server ({}) on 127.0.0.1:{} | model={} | ngl={} | ctx={}",
+                "[PARE] Launching llama-server ({}) on 127.0.0.1:{} | model={} | ngl={} | ctx={}{}",
                 if use_cuda { "CUDA" } else { "CPU" },
                 port,
                 model.filename,
                 ngl,
-                config.ctx_size
+                config.ctx_size,
+                if lora_names.is_empty() {
+                    String::new()
+                } else {
+                    format!(" | loras={}", lora_names.join(","))
+                }
             ),
         );
 
@@ -284,6 +361,7 @@ impl RuntimeManager {
             ngl_used: Some(ngl),
             ctx_size: Some(config.ctx_size),
             api_base_url: Some(format!("http://127.0.0.1:{port}/v1")),
+            active_loras: lora_names,
         };
 
         {
@@ -370,6 +448,9 @@ impl RuntimeManager {
             2.0
         };
 
+        let lora_dir = paths.models_dir.join("loras");
+        let _ = std::fs::create_dir_all(&lora_dir);
+
         let mut cmd = Command::new(&exe_path);
         cmd.current_dir(&engine_dir);
         cmd.env("TEMP", &paths.temp_dir);
@@ -383,6 +464,8 @@ impl RuntimeManager {
             &port.to_string(),
             "-m",
             &model.path,
+            "--lora-model-dir",
+            &lora_dir.to_string_lossy(),
             "-t",
             &effective.cpu_threads.to_string(),
             "--max-vram",
@@ -434,6 +517,7 @@ impl RuntimeManager {
             ngl_used: None,
             ctx_size: None,
             api_base_url: Some(format!("http://127.0.0.1:{port}/v1")),
+            active_loras: Vec::new(),
         };
 
         {
@@ -495,5 +579,34 @@ impl RuntimeManager {
             }
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_lora_and_lora_scaled_cli_flags() {
+        let unit = vec![ActiveLoraConfig {
+            path: "a.gguf".to_string(),
+            scale: 1.0,
+        }];
+        assert_eq!(build_lora_cli_args(&unit), vec!["--lora", "a.gguf"]);
+
+        let scaled = vec![
+            ActiveLoraConfig {
+                path: "a.gguf".to_string(),
+                scale: 0.75,
+            },
+            ActiveLoraConfig {
+                path: "b.gguf".to_string(),
+                scale: 1.0,
+            },
+        ];
+        assert_eq!(
+            build_lora_cli_args(&scaled),
+            vec!["--lora-scaled", "a.gguf:0.75,b.gguf:1.00"]
+        );
     }
 }

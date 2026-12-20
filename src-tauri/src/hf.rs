@@ -42,6 +42,10 @@ pub struct HfSearchResult {
     pub pipeline_tag: Option<String>,
     pub tags: Vec<String>,
     pub last_modified: Option<String>,
+    pub gated: bool,
+    pub library_name: Option<String>,
+    pub runtime_supported: bool,
+    pub compatibility_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,8 +55,11 @@ pub struct HfRepoFile {
     pub size_bytes: u64,
     pub quant: String,
     pub is_mmproj: bool,
+    pub is_lora: bool,
     pub paired_mmproj: Option<String>,
     pub paired_mmproj_size: u64,
+    pub runtime_supported: bool,
+    pub compatibility_note: Option<String>,
     pub fit: FitAssessment,
 }
 
@@ -401,29 +408,265 @@ struct HfApiModelRaw {
     tags: Vec<String>,
     #[serde(rename = "lastModified")]
     last_modified: Option<String>,
+    #[serde(default)]
+    gated: serde_json::Value,
+    #[serde(default)]
+    library_name: Option<String>,
 }
 
-pub async fn search_hf_models(
-    client: &reqwest::Client,
-    query: &str,
+fn is_gated_value(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::Bool(b) => *b,
+        serde_json::Value::String(s) => !s.trim().is_empty() && !s.eq_ignore_ascii_case("false"),
+        _ => false,
+    }
+}
+
+pub fn assess_hf_repo_compatibility(
+    repo_id: &str,
+    pipeline_tag: Option<&str>,
+    tags: &[String],
+    library_name: Option<&str>,
+    gated: bool,
     filter_kind: &str,
-) -> Result<Vec<HfSearchResult>, String> {
-    let trimmed = query.trim();
+) -> (bool, Option<String>) {
+    if gated {
+        return (
+            false,
+            Some("Gated model: requires Hugging Face access token".to_string()),
+        );
+    }
+
+    let id_lower = repo_id.to_lowercase();
+    let pipe = pipeline_tag.unwrap_or("").to_lowercase();
+    let lib = library_name.unwrap_or("").to_lowercase();
+    let has_tag = |needle: &str| tags.iter().any(|t| t.eq_ignore_ascii_case(needle));
+
+    if filter_kind == "lora" {
+        if matches!(
+            pipe.as_str(),
+            "text-generation"
+                | "text-to-video"
+                | "image-to-video"
+                | "automatic-speech-recognition"
+                | "text-to-speech"
+                | "text-to-audio"
+                | "feature-extraction"
+                | "sentence-similarity"
+                | "reranking"
+        ) {
+            return (
+                false,
+                Some("Not a text-to-image LoRA (sd-server supports image LoRAs only)".to_string()),
+            );
+        }
+        let has_image_or_lora_signal = has_tag("safetensors")
+            || has_tag("lora")
+            || has_tag("diffusers")
+            || has_tag("gguf")
+            || id_lower.contains("lora");
+        let unsupported_only = ["mlx", "onnx", "openvino", "coreml"];
+        if !has_image_or_lora_signal
+            && unsupported_only
+                .iter()
+                .any(|r| has_tag(r) || lib.contains(*r) || id_lower.contains(&format!("-{r}")))
+        {
+            return (
+                false,
+                Some("Unsupported format for sd-server image LoRAs".to_string()),
+            );
+        }
+        return (
+            true,
+            Some("Image LoRA add-on: saves to .pare/models/loras/".to_string()),
+        );
+    }
+
+    if filter_kind == "image" {
+        if has_tag("lora") || has_tag("controlnet") || id_lower.contains("lora") {
+            return (
+                false,
+                Some("Image LoRA add-on: switch filter to Image LoRAs to download as an add-on".to_string()),
+            );
+        }
+        if matches!(
+            pipe.as_str(),
+            "text-to-video"
+                | "image-to-video"
+                | "text-to-audio"
+                | "text-to-speech"
+                | "automatic-speech-recognition"
+                | "feature-extraction"
+        ) {
+            return (
+                false,
+                Some(format!("Pipeline '{pipe}' is not supported by sd-server")),
+            );
+        }
+        if has_tag("diffusers") && !has_tag("gguf") && !has_tag("safetensors") {
+            return (
+                true,
+                Some("Diffusers repo: inspect files for a single .safetensors or .gguf checkpoint".to_string()),
+            );
+        }
+        return (true, None);
+    }
+
+    // LLM / llama.cpp runtime compatibility checks
+    let has_gguf = has_tag("gguf") || id_lower.contains("gguf");
+    let unsupported_quant_or_runtime = ["mlx", "onnx", "openvino", "coreml", "tensorrt", "exl2", "awq", "gptq"];
+    if !has_gguf {
+        if let Some(rt) = unsupported_quant_or_runtime
+            .iter()
+            .find(|r| has_tag(r) || lib.contains(*r) || id_lower.contains(&format!("-{r}")))
+        {
+            return (
+                false,
+                Some(format!(
+                    "{} format is not supported by llama.cpp (requires GGUF)",
+                    rt.to_uppercase()
+                )),
+            );
+        }
+        return (
+            false,
+            Some("No GGUF weights found (not supported by llama.cpp)".to_string()),
+        );
+    }
+
+    if matches!(
+        pipe.as_str(),
+        "text-to-image" | "image-to-image" | "text-to-video" | "image-to-video" | "text-to-3d"
+    ) {
+        return (
+            false,
+            Some("Diffusion/video GGUF: switch filter to Image models (or use Image Studio)".to_string()),
+        );
+    }
+
+    if matches!(
+        pipe.as_str(),
+        "feature-extraction" | "sentence-similarity" | "reranking"
+    ) {
+        return (
+            false,
+            Some("Embedding/reranker model (not intended for interactive chat)".to_string()),
+        );
+    }
+
+    if matches!(
+        pipe.as_str(),
+        "automatic-speech-recognition" | "text-to-speech" | "text-to-audio" | "audio-classification"
+    ) {
+        return (
+            false,
+            Some("Audio/speech model (not supported by llama.cpp chat)".to_string()),
+        );
+    }
+
+    if matches!(
+        pipe.as_str(),
+        "object-detection"
+            | "image-classification"
+            | "image-segmentation"
+            | "depth-estimation"
+            | "fill-mask"
+            | "token-classification"
+            | "zero-shot-classification"
+    ) {
+        return (
+            false,
+            Some(format!("Task '{pipe}' is not supported by llama.cpp chat")),
+        );
+    }
+
+    let unsupported_arch_hints = ["whisper", "kokoro", "musicgen", "parler", "bark", "yolov", "sam-"];
+    if unsupported_arch_hints.iter().any(|h| id_lower.contains(h)) {
+        return (
+            false,
+            Some("Speech/vision-only architecture not supported in llama.cpp chat".to_string()),
+        );
+    }
+
+    if has_tag("lora") || has_tag("peft") || has_tag("adapter") || id_lower.contains("-lora") {
+        return (
+            true,
+            Some("LoRA adapter: requires a matching base GGUF model".to_string()),
+        );
+    }
+
+    (true, None)
+}
+
+pub fn assess_hf_file_compatibility(
+    path: &str,
+    filename: &str,
+    is_image_repo: bool,
+) -> (bool, bool, Option<String>) {
+    let lower = filename.to_lowercase();
+    let path_lower = path.to_lowercase();
+
+    // Detect multi-part split GGUF shards like model-00001-of-00004.gguf
+    if let Some(idx) = lower.rfind("-of-") {
+        let after = lower[idx + 4..].trim_end_matches(".gguf").trim_end_matches(".safetensors");
+        if !after.is_empty() && after.chars().all(|c| c.is_ascii_digit()) {
+            return (
+                false,
+                false,
+                Some("Multi-part split GGUF shard (single-file download unsupported)".to_string()),
+            );
+        }
+    }
+
+    if lower.contains("imatrix")
+        || lower.contains("vocab")
+        || lower.contains("tokenizer")
+        || lower.contains("mtp")
+        || lower.starts_with(".")
+    {
+        return (
+            false,
+            false,
+            Some("Auxiliary sidecar file, not a runnable model".to_string()),
+        );
+    }
+
+    if lower.contains("lora") || lower.contains("adapter") || path_lower.contains("/lora") {
+        let note = if is_image_repo {
+            "Image LoRA add-on (saves to .pare/models/loras/)"
+        } else {
+            "LoRA adapter (saves to .pare/models/loras/)"
+        };
+        return (true, true, Some(note.to_string()));
+    }
+
+    (false, true, None)
+}
+
+async fn fetch_hf_search_batch(
+    client: &reqwest::Client,
+    trimmed_query: &str,
+    filter_kind: &str,
+    apply_runtime_filter: bool,
+    limit: &str,
+) -> Result<Vec<HfApiModelRaw>, String> {
     let mut url = reqwest::Url::parse("https://huggingface.co/api/models")
         .map_err(|e| e.to_string())?;
     {
         let mut pairs = url.query_pairs_mut();
-        if !trimmed.is_empty() {
-            pairs.append_pair("search", trimmed);
+        if !trimmed_query.is_empty() {
+            pairs.append_pair("search", trimmed_query);
         }
-        if filter_kind == "image" {
-            pairs.append_pair("pipeline_tag", "text-to-image");
-        } else {
-            pairs.append_pair("filter", "gguf");
+        if apply_runtime_filter {
+            if filter_kind == "image" || filter_kind == "lora" {
+                pairs.append_pair("pipeline_tag", "text-to-image");
+            } else {
+                pairs.append_pair("filter", "gguf");
+            }
         }
         pairs.append_pair("sort", "downloads");
         pairs.append_pair("direction", "-1");
-        pairs.append_pair("limit", "24");
+        pairs.append_pair("limit", limit);
     }
 
     let resp = client
@@ -434,22 +677,78 @@ pub async fn search_hf_models(
     if !resp.status().is_success() {
         return Err(format!("Hugging Face API returned {}", resp.status()));
     }
-    let raw: Vec<HfApiModelRaw> = resp
-        .json()
+    resp.json::<Vec<HfApiModelRaw>>()
         .await
-        .map_err(|e| format!("Failed parsing Hugging Face response: {e}"))?;
+        .map_err(|e| format!("Failed parsing Hugging Face response: {e}"))
+}
 
-    Ok(raw
+pub async fn search_hf_models(
+    client: &reqwest::Client,
+    query: &str,
+    filter_kind: &str,
+) -> Result<Vec<HfSearchResult>, String> {
+    let trimmed = query.trim();
+    let effective_query = if filter_kind == "lora" {
+        if trimmed.is_empty() {
+            "lora".to_string()
+        } else if trimmed.to_lowercase().contains("lora") {
+            trimmed.to_string()
+        } else {
+            format!("{trimmed} lora")
+        }
+    } else {
+        trimmed.to_string()
+    };
+    let mut raw = fetch_hf_search_batch(client, &effective_query, filter_kind, true, "24").await?;
+
+    // If a user searches explicitly for a repo name/family that has few GGUF matches,
+    // also fetch general matches so unsupported repos appear clearly badged instead of silently missing.
+    if filter_kind == "llm" && !trimmed.is_empty() && raw.len() < 8 {
+        if let Ok(extra) = fetch_hf_search_batch(client, trimmed, filter_kind, false, "16").await {
+            for item in extra {
+                if raw.len() >= 24 {
+                    break;
+                }
+                if !raw.iter().any(|existing| existing.id == item.id) {
+                    raw.push(item);
+                }
+            }
+        }
+    }
+
+    let mut mapped: Vec<HfSearchResult> = raw
         .into_iter()
-        .map(|m| HfSearchResult {
-            repo_id: m.id,
-            downloads: m.downloads,
-            likes: m.likes,
-            pipeline_tag: m.pipeline_tag,
-            tags: m.tags,
-            last_modified: m.last_modified,
+        .map(|m| {
+            let gated = is_gated_value(&m.gated);
+            let (runtime_supported, compatibility_note) = assess_hf_repo_compatibility(
+                &m.id,
+                m.pipeline_tag.as_deref(),
+                &m.tags,
+                m.library_name.as_deref(),
+                gated,
+                filter_kind,
+            );
+            HfSearchResult {
+                repo_id: m.id,
+                downloads: m.downloads,
+                likes: m.likes,
+                pipeline_tag: m.pipeline_tag,
+                tags: m.tags,
+                last_modified: m.last_modified,
+                gated,
+                library_name: m.library_name,
+                runtime_supported,
+                compatibility_note,
+            }
         })
-        .collect())
+        .collect();
+
+    mapped.sort_by(|a, b| {
+        b.runtime_supported
+            .cmp(&a.runtime_supported)
+            .then_with(|| b.downloads.cmp(&a.downloads))
+    });
+    Ok(mapped)
 }
 
 #[derive(Debug, Deserialize)]
@@ -552,14 +851,20 @@ pub async fn list_hf_repo_files(
                 )
             };
 
+            let (is_lora, runtime_supported, compatibility_note) =
+                assess_hf_file_compatibility(&entry.path, &filename, is_image_repo);
+
             HfRepoFile {
                 path: entry.path,
                 filename,
                 size_bytes: entry.size,
                 quant,
                 is_mmproj: false,
+                is_lora,
                 paired_mmproj,
                 paired_mmproj_size,
+                runtime_supported,
+                compatibility_note,
                 fit,
             }
         })
@@ -714,6 +1019,7 @@ pub async fn download_model_with_optional_mmproj(
 
     let subdir = match category.as_str() {
         "image" => "image",
+        "lora" => "loras",
         "vision" => "vision",
         _ if mmproj_remote_path.is_some() => "vision",
         _ => "text",
@@ -784,4 +1090,128 @@ pub async fn download_model_with_optional_mmproj(
         saved_path: saved_str.clone(),
     });
     Ok(saved_str)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_hf_repo_runtime_compatibility() {
+        let (ok, _) = assess_hf_repo_compatibility(
+            "bartowski/Qwen2.5-3B-Instruct-GGUF",
+            Some("text-generation"),
+            &["gguf".to_string()],
+            None,
+            false,
+            "llm",
+        );
+        assert!(ok);
+
+        let (ok_gated, note_gated) = assess_hf_repo_compatibility(
+            "meta-llama/Llama-3.1-8B-Instruct",
+            Some("text-generation"),
+            &["gguf".to_string()],
+            None,
+            true,
+            "llm",
+        );
+        assert!(!ok_gated);
+        assert!(note_gated.unwrap().contains("Gated"));
+
+        let (ok_mlx, note_mlx) = assess_hf_repo_compatibility(
+            "mlx-community/Qwen2.5-7B-4bit",
+            Some("text-generation"),
+            &["mlx".to_string()],
+            Some("mlx"),
+            false,
+            "llm",
+        );
+        assert!(!ok_mlx);
+        assert!(note_mlx.unwrap().contains("MLX"));
+
+        let (ok_embed, note_embed) = assess_hf_repo_compatibility(
+            "CompendiumLabs/bge-large-en-v1.5-gguf",
+            Some("feature-extraction"),
+            &["gguf".to_string()],
+            None,
+            false,
+            "llm",
+        );
+        assert!(!ok_embed);
+        assert!(note_embed.unwrap().contains("Embedding"));
+
+        let (ok_lora, note_lora) = assess_hf_repo_compatibility(
+            "user/qwen-coder-lora-gguf",
+            Some("text-generation"),
+            &["gguf".to_string(), "lora".to_string()],
+            None,
+            false,
+            "llm",
+        );
+        assert!(ok_lora);
+        assert!(note_lora.unwrap().contains("LoRA"));
+
+        let (ok_lora_tab, note_lora_tab) = assess_hf_repo_compatibility(
+            "user/sdxl-anime-lora",
+            Some("text-to-image"),
+            &["lora".to_string(), "safetensors".to_string()],
+            None,
+            false,
+            "lora",
+        );
+        assert!(ok_lora_tab);
+        assert!(note_lora_tab.unwrap().contains(".pare/models/loras/"));
+
+        let (ok_lora_text_rejected, _) = assess_hf_repo_compatibility(
+            "user/qwen-style-lora-gguf",
+            Some("text-generation"),
+            &["gguf".to_string(), "lora".to_string()],
+            None,
+            false,
+            "lora",
+        );
+        assert!(!ok_lora_text_rejected);
+
+        let (ok_lora_in_image_filter, note_img_lora) = assess_hf_repo_compatibility(
+            "user/sdxl-anime-lora",
+            Some("text-to-image"),
+            &["lora".to_string()],
+            None,
+            false,
+            "image",
+        );
+        assert!(!ok_lora_in_image_filter);
+        assert!(note_img_lora.unwrap().contains("Image LoRAs"));
+    }
+
+    #[test]
+    fn checks_hf_file_compatibility_for_shards_and_loras() {
+        let (is_lora, supported, note) = assess_hf_file_compatibility(
+            "model-00001-of-00004.gguf",
+            "model-00001-of-00004.gguf",
+            false,
+        );
+        assert!(!is_lora);
+        assert!(!supported);
+        assert!(note.unwrap().contains("split"));
+
+        let (is_lora2, supported2, note2) = assess_hf_file_compatibility(
+            "pixel_art_sdxl_lora.safetensors",
+            "pixel_art_sdxl_lora.safetensors",
+            true,
+        );
+        assert!(is_lora2);
+        assert!(supported2);
+        assert!(note2.unwrap().contains("Image LoRA"));
+
+        let (is_lora3, supported3, note3) = assess_hf_file_compatibility(
+            "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+            "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+            false,
+        );
+        assert!(!is_lora3);
+        assert!(supported3);
+        assert!(note3.is_none());
+    }
 }

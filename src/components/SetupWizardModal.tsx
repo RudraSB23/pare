@@ -5,7 +5,7 @@ import {
   DownloadSimple,
   HardDrive,
   ImageSquare,
-  Sparkle,
+  Lightning,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState } from "react";
 import { formatBytes, formatEta, formatSpeed } from "../lib/format";
 import { api } from "../lib/tauri";
 import { usePareStore } from "../store/usePareStore";
+import { Select } from "./Select";
 
 export function SetupWizardModal() {
   const open = usePareStore((s) => s.setupWizardOpen);
@@ -25,7 +26,7 @@ export function SetupWizardModal() {
   const [installCpu, setInstallCpu] = useState(true);
   const [installCuda, setInstallCuda] = useState(true);
   const [installSd, setInstallSd] = useState(false);
-  const [selectedModelId, setSelectedModelId] = useState<string>("auto");
+  const [selectedModelId, setSelectedModelId] = useState<string>("none");
 
   const [phase, setPhase] = useState<"config" | "running" | "done">("config");
   const [stageInfo, setStageInfo] = useState<{
@@ -163,26 +164,37 @@ export function SetupWizardModal() {
       ? Math.min(100, (dlProgress.downloaded / dlProgress.total) * 100)
       : 0;
 
+  const starterOptions = [
+    { value: "none", label: "Skip: I already have models or will pick later" },
+    ...starterChoices.map((m) => ({
+      value: m.id,
+      label: m.name,
+      tag: m.match_badge,
+      meta: formatBytes(m.approx_size_bytes + m.mmproj_size_bytes),
+    })),
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ backgroundColor: "var(--backdrop)" }}
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="setup-wizard-title"
-        className="w-full max-w-xl bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-2xl shadow-[var(--shadow-elevated)] overflow-hidden"
+        className="w-full max-w-xl bg-[var(--bg-card)] border border-[var(--border-strong)] rounded-xl overflow-hidden"
       >
-        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <span className="w-8 h-8 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-border)] inline-flex items-center justify-center shrink-0">
-              <HardDrive size={17} className="text-[var(--accent)]" weight="duotone" />
-            </span>
+        <div className="px-5 py-3.5 border-b border-[var(--border-default)] bg-[var(--bg-panel)] flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <HardDrive size={16} className="text-[var(--accent)]" weight="duotone" />
             <div>
               <h2
                 id="setup-wizard-title"
-                className="text-sm font-semibold text-[var(--text-primary)]"
+                className="text-sm font-medium text-[var(--text-primary)]"
               >
                 {setupStatus.needs_setup
-                  ? "Welcome to PARE — First-time setup"
+                  ? "Welcome to PARE: First-time setup"
                   : "Setup & AI engines"}
               </h2>
               <p className="text-[11px] font-mono text-[var(--text-muted)]">
@@ -198,7 +210,7 @@ export function SetupWizardModal() {
               className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer p-1 rounded-md"
               title="Close"
             >
-              <X size={17} />
+              <X size={15} />
             </button>
           )}
         </div>
@@ -207,11 +219,11 @@ export function SetupWizardModal() {
           {setupError && (
             <div
               role="alert"
-              className="p-3 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger-border)] text-[var(--danger-text)] flex items-start gap-2.5"
+              className="p-3 rounded-lg bg-[var(--status-err-soft)] border border-[var(--status-err-border)] text-[var(--status-err-text)] flex items-start gap-2"
             >
               <WarningCircle
-                size={16}
-                className="text-[var(--danger)] shrink-0 mt-0.5"
+                size={15}
+                className="text-[var(--status-err)] shrink-0 mt-0.5"
               />
               <span className="font-mono text-[11px] break-all">{setupError}</span>
             </div>
@@ -226,7 +238,7 @@ export function SetupWizardModal() {
               </p>
 
               {/* Detected Hardware Summary */}
-              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="px-3.5 py-2.5 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-default)] flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-[var(--text-muted)]">
                   GPU:{" "}
                   <span className="text-[var(--text-primary)] font-medium">
@@ -249,98 +261,98 @@ export function SetupWizardModal() {
                   1. Choose AI engines to install
                 </div>
 
-                <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-default)] hover:border-[var(--border-strong)] cursor-pointer transition-colors">
-                  <div className="flex items-start gap-3">
-                    <input
-                      type="checkbox"
-                      checked={installCpu}
-                      onChange={(e) => setInstallCpu(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
-                    />
-                    <div className="space-y-0.5">
-                      <div className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                        <Cpu size={14} className="text-[var(--sky)]" />
-                        Standard CPU Engine (works on any PC)
-                      </div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">
-                        Fallback engine (~40 MB). Lets your USB stick run even on
-                        laptops without an NVIDIA graphics card.
+                <div className="rounded-lg border border-[var(--border-default)] divide-y divide-[var(--border-soft)] overflow-hidden">
+                  <label className="flex items-start justify-between gap-3 p-3.5 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={installCpu}
+                        onChange={(e) => setInstallCpu(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
+                      />
+                      <div className="space-y-0.5">
+                        <div className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                          <Cpu size={13} className="text-[var(--text-muted)]" />
+                          Standard CPU Engine (works on any PC)
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          Fallback engine (~40 MB). Lets your USB stick run even on laptops without an NVIDIA GPU.
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <span
-                    className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
-                      setupStatus.has_llama_cpu
-                        ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
-                        : "bg-[var(--sky-soft)] border-[var(--sky-border)] text-[var(--sky-text)]"
-                    }`}
-                  >
-                    {setupStatus.has_llama_cpu ? "Installed" : "Recommended"}
-                  </span>
-                </label>
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                        setupStatus.has_llama_cpu
+                          ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
+                          : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {setupStatus.has_llama_cpu ? "Installed" : "Recommended"}
+                    </span>
+                  </label>
 
-                <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-default)] hover:border-[var(--border-strong)] cursor-pointer transition-colors">
-                  <div className="flex items-start gap-3">
-                    <input
-                      type="checkbox"
-                      checked={installCuda}
-                      onChange={(e) => setInstallCuda(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
-                    />
-                    <div className="space-y-0.5">
-                      <div className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                        <Sparkle size={14} className="text-[var(--spruce)]" />
-                        NVIDIA GPU Engine + CUDA Libraries
-                      </div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">
-                        Makes AI 5–10x faster on NVIDIA GPUs (~550 MB). Includes
-                        portable CUDA DLLs so nothing installs on Windows.
+                  <label className="flex items-start justify-between gap-3 p-3.5 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={installCuda}
+                        onChange={(e) => setInstallCuda(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
+                      />
+                      <div className="space-y-0.5">
+                        <div className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                          <Lightning size={13} className="text-[var(--accent)]" />
+                          NVIDIA GPU Engine + CUDA Libraries
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          Makes AI 5 to 10x faster on NVIDIA GPUs (~550 MB) with portable CUDA DLLs.
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <span
-                    className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
-                      setupStatus.has_llama_cuda || setupStatus.has_nvidia_gpu
-                        ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
-                        : "bg-[var(--bg-control)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {setupStatus.has_llama_cuda
-                      ? "Installed"
-                      : setupStatus.has_nvidia_gpu
-                      ? "GPU detected"
-                      : "Optional"}
-                  </span>
-                </label>
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                        setupStatus.has_llama_cuda || setupStatus.has_nvidia_gpu
+                          ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
+                          : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {setupStatus.has_llama_cuda
+                        ? "Installed"
+                        : setupStatus.has_nvidia_gpu
+                        ? "GPU detected"
+                        : "Optional"}
+                    </span>
+                  </label>
 
-                <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-default)] hover:border-[var(--border-strong)] cursor-pointer transition-colors">
-                  <div className="flex items-start gap-3">
-                    <input
-                      type="checkbox"
-                      checked={installSd}
-                      onChange={(e) => setInstallSd(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
-                    />
-                    <div className="space-y-0.5">
-                      <div className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                        <ImageSquare size={14} className="text-[var(--accent)]" />
-                        Image Creator Engine (Stable Diffusion)
-                      </div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">
-                        Optional offline AI image generator for NVIDIA GPUs.
+                  <label className="flex items-start justify-between gap-3 p-3.5 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={installSd}
+                        onChange={(e) => setInstallSd(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
+                      />
+                      <div className="space-y-0.5">
+                        <div className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                          <ImageSquare size={13} className="text-[var(--text-muted)]" />
+                          Image Creator Engine (Stable Diffusion)
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          Optional offline AI image generator for NVIDIA GPUs.
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <span
-                    className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
-                      setupStatus.has_sd_cuda
-                        ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
-                        : "bg-[var(--bg-control)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {setupStatus.has_sd_cuda ? "Installed" : "Optional"}
-                  </span>
-                </label>
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                        setupStatus.has_sd_cuda
+                          ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
+                          : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {setupStatus.has_sd_cuda ? "Installed" : "Optional"}
+                    </span>
+                  </label>
+                </div>
               </div>
 
               {/* Starter Model Picker */}
@@ -351,34 +363,27 @@ export function SetupWizardModal() {
                 >
                   2. Optional starter AI model (Hugging Face)
                 </label>
-                <select
+                <Select
                   id="starter-model-select"
+                  ariaLabel="Optional starter AI model"
                   value={selectedModelId}
-                  onChange={(e) => setSelectedModelId(e.target.value)}
-                  className="w-full h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-lg px-3 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
-                >
-                  <option value="none">Skip — I already have models or will pick later</option>
-                  {starterChoices.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({formatBytes(m.approx_size_bytes + m.mmproj_size_bytes)}) —{" "}
-                      {m.match_badge}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSelectedModelId}
+                  options={starterOptions}
+                />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-soft)]">
                 <button
                   onClick={() => setOpen(false)}
-                  className="px-3.5 py-2 rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card)] cursor-pointer transition-colors"
+                  className="h-8 px-3 rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition-colors duration-150"
                 >
                   Skip for now
                 </button>
                 <button
                   onClick={handleStart}
-                  className="px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
                 >
-                  <DownloadSimple size={15} weight="bold" />
+                  <DownloadSimple size={14} weight="bold" />
                   Start automatic setup
                 </button>
               </div>
@@ -390,11 +395,11 @@ export function SetupWizardModal() {
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <CircleNotch
-                    size={22}
+                    size={20}
                     className="animate-spin text-[var(--accent)] shrink-0"
                   />
                   <div>
-                    <div className="text-sm font-semibold text-[var(--text-primary)]">
+                    <div className="text-sm font-medium text-[var(--text-primary)]">
                       {stageInfo.label}
                     </div>
                     <div className="text-[11px] text-[var(--text-secondary)]">
@@ -402,7 +407,7 @@ export function SetupWizardModal() {
                     </div>
                   </div>
                 </div>
-                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
+                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
                   Step {stageInfo.step} / {stageInfo.total}
                 </span>
               </div>
@@ -410,11 +415,11 @@ export function SetupWizardModal() {
               {dlProgress ? (
                 dlProgress.extracting ? (
                   <div className="space-y-2">
-                    <div className="text-xs font-medium text-[var(--ochre-text)]">
+                    <div className="text-xs font-medium text-[var(--status-warn-text)]">
                       {dlProgress.label}
                     </div>
-                    <div className="h-2 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
-                      <div className="h-full bg-[var(--ochre)] pare-progress-indeterminate" />
+                    <div className="h-[3px] rounded-full bg-[var(--bg-strong)] overflow-hidden">
+                      <div className="h-full bg-[var(--status-warn)] pare-progress-indeterminate" />
                     </div>
                   </div>
                 ) : (
@@ -423,7 +428,7 @@ export function SetupWizardModal() {
                       <span className="text-[var(--text-primary)] truncate max-w-[260px]">
                         {dlProgress.label}
                       </span>
-                      <span className="text-[var(--spruce-text)] tabular-nums">
+                      <span className="text-[var(--text-secondary)] tabular-nums">
                         {dlProgress.total > 0 ? `${pct.toFixed(0)}% · ` : ""}
                         {formatBytes(dlProgress.downloaded)}
                         {dlProgress.total > 0
@@ -431,9 +436,9 @@ export function SetupWizardModal() {
                           : ""}
                       </span>
                     </div>
-                    <div className="h-2 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+                    <div className="h-[3px] rounded-full bg-[var(--bg-strong)] overflow-hidden">
                       <div
-                        className="h-full bg-[var(--accent)] transition-all duration-200"
+                        className="h-full bg-[var(--accent)] transition-all duration-150"
                         style={{ width: `${dlProgress.total > 0 ? pct : 35}%` }}
                       />
                     </div>
@@ -444,7 +449,7 @@ export function SetupWizardModal() {
                   </div>
                 )
               ) : (
-                <div className="h-2 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+                <div className="h-[3px] rounded-full bg-[var(--bg-strong)] overflow-hidden">
                   <div className="h-full bg-[var(--accent)] pare-progress-indeterminate" />
                 </div>
               )}
@@ -452,7 +457,7 @@ export function SetupWizardModal() {
               <div className="flex justify-end pt-2">
                 <button
                   onClick={() => api.cancelSetup()}
-                  className="px-3.5 py-2 rounded-lg bg-[var(--danger-soft)] hover:bg-[rgba(224,90,90,0.24)] border border-[var(--danger-border)] text-[var(--danger-text)] font-medium cursor-pointer transition-colors"
+                  className="h-8 px-3 rounded-lg bg-[var(--status-err-soft)] border border-[var(--status-err-border)] text-[var(--status-err-text)] font-medium cursor-pointer transition-colors duration-150"
                 >
                   Cancel setup
                 </button>
@@ -462,19 +467,19 @@ export function SetupWizardModal() {
 
           {phase === "done" && summary && (
             <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-[var(--spruce-soft)] border border-[var(--spruce-border)] flex items-start gap-3">
+              <div className="p-3.5 rounded-lg bg-[var(--status-ok-soft)] border border-[var(--status-ok-border)] flex items-start gap-2.5">
                 <CheckCircle
-                  size={22}
+                  size={18}
                   weight="fill"
-                  className="text-[var(--spruce)] shrink-0"
+                  className="text-[var(--status-ok)] shrink-0 mt-0.5"
                 />
                 <div className="space-y-1">
-                  <div className="text-sm font-semibold text-[var(--spruce-text)]">
+                  <div className="text-sm font-medium text-[var(--status-ok-text)]">
                     Setup complete
                   </div>
                   <p className="text-[var(--text-primary)] leading-relaxed">
                     Everything is installed inside{" "}
-                    <span className="font-mono font-semibold">
+                    <span className="font-mono font-medium">
                       {setupStatus.portable_root}
                     </span>
                     . Your portable AI drive is ready.
@@ -482,27 +487,27 @@ export function SetupWizardModal() {
                 </div>
               </div>
 
-              <div className="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl p-3.5 space-y-1.5 text-xs">
+              <div className="bg-[var(--bg-panel)] border border-[var(--border-default)] rounded-lg p-3.5 space-y-1.5 text-xs">
                 {summary.cpu && (
-                  <div className="flex items-center gap-2 text-[var(--spruce-text)]">
+                  <div className="flex items-center gap-2 text-[var(--status-ok-text)]">
                     <CheckCircle size={14} weight="fill" />
                     <span>Standard CPU Engine ready</span>
                   </div>
                 )}
                 {summary.cuda && (
-                  <div className="flex items-center gap-2 text-[var(--spruce-text)]">
+                  <div className="flex items-center gap-2 text-[var(--status-ok-text)]">
                     <CheckCircle size={14} weight="fill" />
                     <span>NVIDIA GPU Engine ready</span>
                   </div>
                 )}
                 {summary.sd && (
-                  <div className="flex items-center gap-2 text-[var(--spruce-text)]">
+                  <div className="flex items-center gap-2 text-[var(--status-ok-text)]">
                     <CheckCircle size={14} weight="fill" />
                     <span>Image Creator Engine ready</span>
                   </div>
                 )}
                 {summary.model && (
-                  <div className="flex items-center gap-2 text-[var(--spruce-text)]">
+                  <div className="flex items-center gap-2 text-[var(--status-ok-text)]">
                     <CheckCircle size={14} weight="fill" />
                     <span>Starter AI model downloaded</span>
                   </div>
@@ -512,7 +517,7 @@ export function SetupWizardModal() {
               <div className="flex justify-end">
                 <button
                   onClick={() => setOpen(false)}
-                  className="px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-semibold cursor-pointer transition-colors"
+                  className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-medium cursor-pointer transition-colors duration-150"
                 >
                   Start using PARE
                 </button>

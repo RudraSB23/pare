@@ -47,7 +47,7 @@ pub fn run() {
         .manage(app_state)
         .setup(move |app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("PARE — Pendrive AI Runtime Engine")
+                .title("PARE: Pendrive AI Runtime Engine")
                 .inner_size(1360.0, 860.0)
                 .min_inner_size(1024.0, 680.0)
                 .data_directory(webview_dir)
@@ -62,6 +62,9 @@ pub fn run() {
             save_hardware_config_cmd,
             list_local_models_cmd,
             delete_local_model_cmd,
+            list_local_loras_cmd,
+            delete_local_lora_cmd,
+            open_loras_folder_cmd,
             get_hf_recommendations_cmd,
             search_hf_models_cmd,
             list_hf_repo_files_cmd,

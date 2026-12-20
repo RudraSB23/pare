@@ -103,6 +103,7 @@ impl PortablePaths {
             &self.models_dir.join("vision"),
             &self.models_dir.join("mmproj"),
             &self.models_dir.join("image"),
+            &self.models_dir.join("loras"),
             &self.outputs_dir,
         ] {
             fs::create_dir_all(dir)?;

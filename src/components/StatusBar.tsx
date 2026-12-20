@@ -5,8 +5,6 @@ import { usePareStore } from "../store/usePareStore";
 export function StatusBar() {
   const isolation = usePareStore((s) => s.isolation);
   const hardware = usePareStore((s) => s.hardware);
-  const liveTps = usePareStore((s) => s.liveTps);
-  const runtime = usePareStore((s) => s.runtime);
   const incognito = usePareStore((s) => s.incognito);
   const setEjectModalOpen = usePareStore((s) => s.setEjectModalOpen);
 
@@ -28,59 +26,64 @@ export function StatusBar() {
       : 0;
 
   return (
-    <footer className="h-9 shrink-0 bg-[var(--bg-rail)] border-t border-[var(--border-subtle)] px-4 flex items-center justify-between gap-4 text-[11px] leading-none text-[var(--text-secondary)] select-none">
-      {/* Live Drive & Zero-Trace Seal */}
-      <div className="flex items-center gap-2.5 min-w-0">
+    <footer className="h-8 shrink-0 bg-[var(--bg-rail)] border-t border-[var(--border-default)] px-4 flex items-center justify-between gap-4 text-[11px] leading-none text-[var(--text-secondary)] select-none">
+      {/* Drive Root & Zero-Trace Seal */}
+      <div className="flex items-center gap-3 min-w-0">
         <span
           title={isolation?.portable_root}
-          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono truncate max-w-[260px]"
+          className="inline-flex items-center gap-1.5 text-[var(--text-primary)] font-mono truncate max-w-[240px]"
         >
-          <HardDrive size={13} className="text-[var(--accent)] shrink-0" />
+          <HardDrive size={12} className="text-[var(--text-muted)] shrink-0" />
           <span className="truncate">
-            {isolation ? isolation.portable_root : "Locating portable drive..."}
+            {isolation ? isolation.portable_root : "Locating drive..."}
           </span>
         </span>
 
+        <span className="h-3 w-px bg-[var(--border-default)] shrink-0" />
+
         <span
-          title="Everything stays inside this folder — nothing is stored on the host computer"
-          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border font-medium ${
+          title="All models, chats, and temporary files stay inside this folder"
+          className={`inline-flex items-center gap-1 font-medium shrink-0 ${
             isolation?.zero_trace_verified
-              ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
-              : "bg-[var(--ochre-soft)] border-[var(--ochre-border)] text-[var(--ochre-text)]"
+              ? "text-[var(--status-ok-text)]"
+              : "text-[var(--status-warn-text)]"
           }`}
         >
           <ShieldCheck size={12} weight="fill" />
-          {isolation?.zero_trace_verified ? "Zero trace" : "Check folder"}
+          {isolation?.zero_trace_verified ? "No PC trace" : "Check folder"}
         </span>
 
         {incognito && (
-          <span
-            title="Private Mode active: nothing is saved to disk"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[var(--ochre-soft)] border border-[var(--ochre-border)] text-[var(--ochre-text)] font-medium"
-          >
-            <Detective size={12} weight="fill" />
-            RAM only
-          </span>
+          <>
+            <span className="h-3 w-px bg-[var(--border-default)] shrink-0" />
+            <span
+              title="Private mode active: nothing is saved to disk"
+              className="inline-flex items-center gap-1 text-[var(--status-warn-text)] font-medium shrink-0"
+            >
+              <Detective size={12} weight="fill" />
+              RAM only
+            </span>
+          </>
         )}
 
         {isolation && (
           <span className="hidden lg:inline font-mono tabular-nums text-[var(--text-muted)]">
-            Temp {formatBytes(isolation.ephemeral_cache_bytes)}
+            · Temp {formatBytes(isolation.ephemeral_cache_bytes)}
           </span>
         )}
       </div>
 
-      {/* Live Proportional Memory Gauges + Safe Unplug */}
-      <div className="flex items-center gap-4 shrink-0">
+      {/* Hardware Telemetry & Safe Unplug */}
+      <div className="flex items-center gap-3.5 shrink-0">
         {eff && (
           <div className="hidden sm:flex items-center gap-2">
             {eff.active_backend === "cuda" ? (
               <>
                 <span className="text-[var(--text-muted)] font-medium">GPU</span>
-                <div className="w-11 h-1.5 rounded-full bg-[var(--bg-control)] overflow-hidden">
+                <div className="w-10 h-[3px] rounded-full bg-[var(--bg-strong)] overflow-hidden">
                   <div
-                    className={`h-full transition-all duration-300 ${
-                      vramPct >= 88 ? "bg-[var(--ochre)]" : "bg-[var(--spruce)]"
+                    className={`h-full transition-all duration-150 ${
+                      vramPct >= 88 ? "bg-[var(--status-warn)]" : "bg-[var(--status-ok)]"
                     }`}
                     style={{ width: `${vramPct}%` }}
                   />
@@ -90,13 +93,10 @@ export function StatusBar() {
                     ? `${formatMb(gpu.vram_used_mb)} / ${formatMb(eff.vram_total_mb)}`
                     : formatMb(eff.vram_total_mb)}
                 </span>
-                {eff.is_overridden && (
-                  <span className="text-[var(--ochre-text)] font-medium">Custom</span>
-                )}
               </>
             ) : (
               <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                CPU · {eff.cpu_threads} cores
+                CPU · {eff.cpu_threads}T
               </span>
             )}
           </div>
@@ -105,9 +105,9 @@ export function StatusBar() {
         {hardware && (
           <div className="hidden md:flex items-center gap-2">
             <span className="text-[var(--text-muted)] font-medium">RAM</span>
-            <div className="w-11 h-1.5 rounded-full bg-[var(--bg-control)] overflow-hidden">
+            <div className="w-10 h-[3px] rounded-full bg-[var(--bg-strong)] overflow-hidden">
               <div
-                className="h-full bg-[var(--sky)] transition-all duration-300"
+                className="h-full bg-[var(--text-secondary)] transition-all duration-150"
                 style={{ width: `${ramPct}%` }}
               />
             </div>
@@ -118,17 +118,13 @@ export function StatusBar() {
           </div>
         )}
 
-        {runtime.running && liveTps !== null && liveTps > 0 && (
-          <span className="px-2 py-1 rounded-md bg-[var(--spruce-soft)] border border-[var(--spruce-border)] text-[var(--spruce-text)] font-mono tabular-nums font-medium">
-            {liveTps.toFixed(1)} tok/s
-          </span>
-        )}
+        <span className="h-3 w-px bg-[var(--border-default)] hidden sm:inline-block" />
 
         <button
           onClick={() => setEjectModalOpen(true)}
-          className="h-6 px-2.5 rounded-md bg-[var(--bg-card)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-default)] text-[var(--text-primary)] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          className="h-5.5 px-2 rounded-md bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] border border-[var(--border-default)] text-[var(--text-primary)] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors duration-150"
         >
-          <Eject size={12} weight="bold" className="text-[var(--accent)]" />
+          <Eject size={11} weight="bold" className="text-[var(--accent)]" />
           Safe unplug
         </button>
       </div>

@@ -15,8 +15,13 @@ import { SettingsView } from "./views/SettingsView";
 
 export function App() {
   const tab = usePareStore((s) => s.tab);
+  const theme = usePareStore((s) => s.theme);
   const bootstrap = usePareStore((s) => s.bootstrap);
   const refreshTelemetry = usePareStore((s) => s.refreshTelemetry);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   useEffect(() => {
     bootstrap();

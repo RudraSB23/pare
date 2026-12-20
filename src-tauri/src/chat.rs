@@ -319,7 +319,7 @@ async fn stream_turns_inner(
     turns: &[EphemeralTurn],
     params: &ChatGenParams,
     channel: &Channel<ChatStreamEvent>,
-) -> Result<(String, String, f64, u32), String> {
+) -> Result<(String, String, f64, u32, Vec<WebSearchResult>), String> {
     let cancel_flag = Arc::new(AtomicBool::new(false));
     {
         let mut guard = controller.abort_flag.lock().await;
@@ -380,7 +380,7 @@ When calling a tool, reply ONLY with the single `[[TOOL:...]]` tag."
                 }
                 _ => {
                     let _ = channel.send(ChatStreamEvent::ToolStatus {
-                        label: "Couldn't reach page — answering directly".to_string(),
+                        label: "Couldn't reach page: answering directly".to_string(),
                         query: String::new(),
                     });
                 }
@@ -401,13 +401,13 @@ When calling a tool, reply ONLY with the single `[[TOOL:...]]` tag."
                 }
                 Ok(_) => {
                     let _ = channel.send(ChatStreamEvent::ToolStatus {
-                        label: "No live results — answering directly".to_string(),
+                        label: "No live results: answering directly".to_string(),
                         query: String::new(),
                     });
                 }
                 Err(_) => {
                     let _ = channel.send(ChatStreamEvent::ToolStatus {
-                        label: "Offline — answering without web search".to_string(),
+                        label: "Offline: answering without web search".to_string(),
                         query: String::new(),
                     });
                 }
@@ -497,7 +497,7 @@ When calling a tool, reply ONLY with the single `[[TOOL:...]]` tag."
         }
     }
 
-    Ok((full_content, full_reasoning, rounded_tps, final_tokens))
+    Ok((full_content, full_reasoning, rounded_tps, final_tokens, collected_sources))
 }
 
 pub async fn stream_chat_completion(
@@ -535,7 +535,16 @@ pub async fn stream_chat_completion(
         );
     }
 
-    db.add_message(conversation_id, "user", user_text, None, &images, None, None)?;
+    db.add_message(
+        conversation_id,
+        "user",
+        user_text,
+        None,
+        &images,
+        None,
+        None,
+        &[],
+    )?;
 
     let history = db.get_messages(conversation_id)?;
     let turns: Vec<EphemeralTurn> = history
@@ -547,7 +556,7 @@ pub async fn stream_chat_completion(
         })
         .collect();
 
-    let (full_content, full_reasoning, rounded_tps, final_tokens) =
+    let (full_content, full_reasoning, rounded_tps, final_tokens, collected_sources) =
         stream_turns_inner(controller, port, &turns, &params, &channel).await?;
 
     let saved = db.add_message(
@@ -562,6 +571,7 @@ pub async fn stream_chat_completion(
         &[],
         Some(rounded_tps),
         Some(final_tokens),
+        &collected_sources,
     )?;
 
     let _ = channel.send(ChatStreamEvent::Done {
@@ -577,7 +587,7 @@ pub async fn stream_incognito_chat_completion(
     params: ChatGenParams,
     channel: Channel<ChatStreamEvent>,
 ) -> Result<ChatMessage, String> {
-    let (full_content, full_reasoning, rounded_tps, final_tokens) =
+    let (full_content, full_reasoning, rounded_tps, final_tokens, collected_sources) =
         stream_turns_inner(controller, port, &history, &params, &channel).await?;
 
     let msg = ChatMessage {
@@ -593,6 +603,7 @@ pub async fn stream_incognito_chat_completion(
         images: Vec::new(),
         tokens_per_sec: Some(rounded_tps),
         completion_tokens: Some(final_tokens),
+        sources: collected_sources,
         created_at: Utc::now().to_rfc3339(),
     };
 

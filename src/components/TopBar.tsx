@@ -1,17 +1,19 @@
 import {
+  ArrowCircleUp,
   CircleNotch,
   Detective,
   DownloadSimple,
-  Eye,
   Play,
   Sliders,
-  Sparkle,
   Stop,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
 import { useState } from "react";
+import { formatBytes } from "../lib/format";
+import { useLoadingEta } from "../lib/useLoadingEta";
 import { usePareStore } from "../store/usePareStore";
+import { Select } from "./Select";
 
 export function TopBar() {
   const localModels = usePareStore((s) => s.localModels);
@@ -48,6 +50,7 @@ export function TopBar() {
   const targetModel = localModels.find((m) => m.path === effectiveSelected);
 
   const isLoading = runtimeLoading || (runtime.running && !runtime.ready);
+  const loadEta = useLoadingEta();
   const isReady = runtime.running && runtime.ready;
   const activeDls = Object.values(downloads).filter((d) => d.status === "downloading");
   const firstDl = activeDls[0];
@@ -55,6 +58,13 @@ export function TopBar() {
     firstDl && firstDl.total_bytes > 0
       ? Math.round((firstDl.downloaded_bytes / firstDl.total_bytes) * 100)
       : 0;
+
+  const modelOptions = localModels.map((m) => ({
+    value: m.path,
+    label: m.name,
+    tag: m.kind === "vision" ? "Vision" : m.kind === "image" ? "Image" : undefined,
+    meta: formatBytes(m.size_bytes + m.mmproj_size_bytes),
+  }));
 
   const handleLaunch = async () => {
     if (!targetModel) return;
@@ -66,79 +76,71 @@ export function TopBar() {
   };
 
   return (
-    <header className="shrink-0 bg-[var(--bg-panel)] border-b border-[var(--border-subtle)]">
-      <div className="h-14 px-5 flex items-center justify-between gap-4">
-        {/* Identity + Live Runtime State */}
+    <header className="shrink-0 bg-[var(--bg-panel)] border-b border-[var(--border-default)]">
+      <div className="h-12 px-4 flex items-center justify-between gap-3">
+        {/* Identity & Calm Runtime Status */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-baseline gap-2.5 min-w-0">
-            <span className="font-semibold text-[15px] tracking-tight text-[var(--text-primary)]">
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+            <span className="font-semibold text-[13.5px] tracking-tight text-[var(--text-primary)]">
               PARE
-            </span>
-            <span className="text-xs text-[var(--text-muted)] hidden xl:inline truncate">
-              Pendrive AI Runtime Engine
             </span>
           </div>
 
-          <div className="h-4 w-px bg-[var(--border-default)]" />
+          <div className="h-3.5 w-px bg-[var(--border-default)] shrink-0" />
 
-          <div
-            className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-xs border ${
-              bootstrapping
-                ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
-                : isLoading
-                ? "bg-[var(--ochre-soft)] border-[var(--ochre-border)] text-[var(--ochre-text)]"
-                : isReady
-                ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
-                : "bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
-            }`}
-          >
+          <div className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] min-w-0">
             <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                 bootstrapping
-                  ? "bg-[var(--spruce)] animate-pulse"
+                  ? "bg-[var(--accent)] animate-pulse"
                   : isLoading
-                  ? "bg-[var(--ochre)] animate-pulse"
+                  ? "bg-[var(--status-warn)] animate-pulse"
                   : isReady
-                  ? "bg-[var(--spruce)]"
-                  : "bg-[var(--text-muted)]"
+                  ? "bg-[var(--status-ok)]"
+                  : "bg-[var(--text-disabled)]"
               }`}
             />
             {bootstrapping ? (
-              <span className="font-medium">Starting up</span>
+              <span>Starting up...</span>
             ) : isLoading ? (
-              <span className="font-medium">Loading model...</span>
+              <span className="text-[var(--status-warn-text)] font-medium truncate">
+                Loading model{loadEta.etaLabel ? ` · ${loadEta.etaLabel}` : "..."}
+              </span>
             ) : isReady ? (
-              <span className="font-medium truncate max-w-[260px]">
+              <span className="text-[var(--text-primary)] font-medium truncate">
                 Ready ·{" "}
                 {runtime.engine === "stable_diffusion"
                   ? "Images"
                   : runtime.backend_used.toUpperCase()}
-                {runtime.is_vision ? " · Vision" : ""}
+                {runtime.active_loras && runtime.active_loras.length > 0
+                  ? ` · ${runtime.active_loras.length} LoRA`
+                  : ""}
               </span>
             ) : (
-              <span>No model loaded</span>
+              <span className="text-[var(--text-muted)]">Idle</span>
             )}
           </div>
         </div>
 
-        {/* Workspace Actions + Unified Model Switcher */}
+        {/* Workspace Controls & Model Switcher */}
         <div className="flex items-center gap-2 min-w-0">
           {updateInfo?.update_available &&
             appSettings.skipped_version !== updateInfo.latest_version && (
               <button
                 onClick={() => setUpdateModalOpen(true)}
                 title={`PARE v${updateInfo.latest_version} available on GitHub`}
-                className={`h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0 ${
                   updateDownload.status === "ready" || updateInfo.staged_path
-                    ? "bg-[var(--spruce-soft)] hover:bg-[rgba(75,168,132,0.22)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
-                    : "bg-[var(--accent-soft)] hover:bg-[rgba(224,138,72,0.22)] border-[var(--accent-border)] text-[var(--accent-text)]"
+                    ? "bg-[var(--status-ok-soft)] border-[var(--status-ok-border)] text-[var(--status-ok-text)]"
+                    : "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-text)]"
                 }`}
               >
-                <Sparkle size={14} weight="fill" />
+                <ArrowCircleUp size={14} weight="bold" />
                 <span>
                   {updateDownload.status === "ready" || updateInfo.staged_path
                     ? "Restart to update"
-                    : `Update v${updateInfo.latest_version}`}
+                    : `v${updateInfo.latest_version}`}
                 </span>
               </button>
             )}
@@ -146,9 +148,9 @@ export function TopBar() {
           {setupStatus?.needs_setup && (
             <button
               onClick={() => setSetupWizardOpen(true)}
-              className="h-9 px-3 rounded-lg bg-[var(--ochre)] hover:brightness-110 text-[#1A1308] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
+              className="h-8 px-2.5 rounded-lg bg-[var(--status-warn-soft)] border border-[var(--status-warn-border)] text-[var(--status-warn-text)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0"
             >
-              <DownloadSimple size={14} weight="bold" />
+              <DownloadSimple size={13} weight="bold" />
               Setup required
             </button>
           )}
@@ -157,12 +159,12 @@ export function TopBar() {
             <button
               onClick={openModelsDiscover}
               title={`Downloading ${firstDl?.filename ?? "model"}`}
-              className="h-9 px-3 rounded-lg bg-[var(--accent-soft)] hover:bg-[rgba(224,138,72,0.22)] border border-[var(--accent-border)] text-[var(--accent-text)] text-xs font-mono tabular-nums inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+              className="h-8 px-2.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent-text)] text-xs font-mono tabular-nums inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0"
             >
-              <DownloadSimple size={14} className="animate-pulse" />
+              <DownloadSimple size={13} />
               <span>
                 {activeDls.length > 1
-                  ? `${activeDls.length} DLs · ${firstDlPct}%`
+                  ? `${activeDls.length} · ${firstDlPct}%`
                   : `${firstDlPct}%`}
               </span>
             </button>
@@ -171,8 +173,8 @@ export function TopBar() {
           {hardware?.effective.is_overridden && (
             <button
               onClick={() => setTab("hardware")}
-              title="Custom hardware limits active — click to edit in Device"
-              className="hidden xl:inline-flex h-9 px-2.5 rounded-lg bg-[var(--ochre-soft)] hover:bg-[rgba(217,164,65,0.22)] border border-[var(--ochre-border)] text-[var(--ochre-text)] text-xs font-medium items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+              title="Custom hardware limits active: click to edit in Device"
+              className="hidden xl:inline-flex h-8 px-2.5 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] border border-[var(--border-default)] text-[var(--status-warn-text)] text-xs font-medium items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0"
             >
               <Sliders size={13} />
               Custom specs
@@ -183,85 +185,66 @@ export function TopBar() {
             onClick={toggleIncognito}
             title={
               incognito
-                ? "Turn off Private Mode (clears temporary chat & images)"
-                : "Incognito Mode: nothing you chat or generate is saved on the USB or PC"
+                ? "Turn off Incognito mode (clears temporary chat and images)"
+                : "Incognito mode: nothing is saved to your USB drive or this computer"
             }
-            className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all shrink-0 ${
+            className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0 ${
               incognito
-                ? "bg-[var(--ochre-soft)] border-[var(--ochre-border)] text-[var(--ochre-text)]"
-                : "bg-[var(--bg-control)] hover:bg-[var(--bg-control-hover)] border-[var(--border-default)] text-[var(--text-primary)]"
+                ? "bg-[var(--status-warn-soft)] border-[var(--status-warn-border)] text-[var(--status-warn-text)]"
+                : "bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <Detective size={15} weight={incognito ? "fill" : "duotone"} />
+            <Detective size={14} weight={incognito ? "fill" : "regular"} />
             <span>{incognito ? "Incognito on" : "Incognito"}</span>
           </button>
 
-          {/* Grouped Model Switcher & Engine Control */}
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-default)] min-w-0">
-            <select
-              aria-label="Select AI model"
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Select
+              ariaLabel="Select AI model"
               value={effectiveSelected}
-              onChange={(e) => setSelectedPath(e.target.value)}
+              onChange={setSelectedPath}
+              options={modelOptions}
+              placeholder={
+                bootstrapping && localModels.length === 0
+                  ? "Scanning drive..."
+                  : "No models found"
+              }
               disabled={bootstrapping || isLoading || localModels.length === 0}
-              className="h-7 min-w-0 max-w-[230px] bg-transparent px-2.5 text-xs text-[var(--text-primary)] focus:outline-none cursor-pointer disabled:text-[var(--text-secondary)]"
-            >
-              {bootstrapping && localModels.length === 0 ? (
-                <option value="">Scanning USB drive...</option>
-              ) : localModels.length === 0 ? (
-                <option value="">No models — open Models</option>
-              ) : (
-                localModels.map((m) => (
-                  <option key={m.path} value={m.path}>
-                    {m.kind === "vision" ? "Vision" : m.kind === "image" ? "Image" : "Chat"} ·{" "}
-                    {m.name}
-                  </option>
-                ))
-              )}
-            </select>
-
-            {targetModel?.kind === "vision" && (
-              <span
-                title={
-                  targetModel.mmproj_filename
-                    ? `Supports pasted & uploaded images (${targetModel.mmproj_filename})`
-                    : "Supports image understanding"
-                }
-                className="hidden 2xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--spruce-soft)] border border-[var(--spruce-border)] text-[var(--spruce-text)] text-[11px] font-medium shrink-0"
-              >
-                <Eye size={12} />
-                Vision
-              </span>
-            )}
+              className="w-48 sm:w-56"
+              buttonClassName="!h-8 !text-xs"
+              menuWidthClass="w-80"
+              align="right"
+            />
 
             {bootstrapping && localModels.length === 0 ? (
-              <div className="h-7 px-3 rounded-lg bg-[var(--bg-control)] text-[var(--text-secondary)] text-xs inline-flex items-center gap-1.5 shrink-0">
-                <CircleNotch size={13} className="animate-spin text-[var(--accent)]" />
+              <div className="h-8 px-3 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-default)] text-[var(--text-secondary)] text-xs inline-flex items-center gap-1.5 shrink-0">
+                <CircleNotch size={12} className="animate-spin text-[var(--accent)]" />
                 Scanning
               </div>
             ) : isLoading ? (
               <button
                 onClick={stopEngine}
-                className="h-7 px-3 rounded-lg bg-[var(--ochre-soft)] hover:bg-[rgba(217,164,65,0.22)] border border-[var(--ochre-border)] text-[var(--ochre-text)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                className="h-8 px-3 rounded-lg bg-[var(--status-warn-soft)] border border-[var(--status-warn-border)] text-[var(--status-warn-text)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0"
               >
-                <CircleNotch size={13} className="animate-spin" />
+                <CircleNotch size={12} className="animate-spin" />
                 Cancel
               </button>
             ) : isReady && runtime.model_path === effectiveSelected ? (
               <button
                 onClick={stopEngine}
-                className="h-7 px-3 rounded-lg bg-[var(--danger-soft)] hover:bg-[rgba(224,90,90,0.24)] border border-[var(--danger-border)] text-[var(--danger-text)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                className="h-8 px-3 rounded-lg bg-[var(--status-err-soft)] hover:opacity-90 border border-[var(--status-err-border)] text-[var(--status-err-text)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0"
               >
-                <Stop size={13} weight="fill" />
+                <Stop size={12} weight="fill" />
                 Stop
               </button>
             ) : (
               <button
                 onClick={handleLaunch}
                 disabled={!targetModel}
-                className="h-7 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:bg-[var(--bg-control)] disabled:text-[var(--text-muted)] disabled:border disabled:border-[var(--border-subtle)] disabled:pointer-events-none text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                className="h-8 px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:bg-[var(--bg-subtle)] disabled:text-[var(--text-disabled)] disabled:border disabled:border-[var(--border-default)] disabled:pointer-events-none text-[var(--accent-ink)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0"
               >
-                <Play size={12} weight="fill" />
-                {isReady ? "Switch" : "Start model"}
+                <Play size={11} weight="fill" />
+                {isReady ? "Switch" : "Start"}
               </button>
             )}
           </div>
@@ -269,10 +252,10 @@ export function TopBar() {
       </div>
 
       {(bootstrapping || isLoading) && (
-        <div className="h-[2px] w-full bg-[var(--bg-canvas)] overflow-hidden">
+        <div className="h-[2px] w-full bg-[var(--bg-subtle)] overflow-hidden">
           <div
             className={`h-full pare-progress-indeterminate ${
-              isLoading ? "bg-[var(--ochre)]" : "bg-[var(--spruce)]"
+              isLoading ? "bg-[var(--status-warn)]" : "bg-[var(--accent)]"
             }`}
           />
         </div>
@@ -281,16 +264,16 @@ export function TopBar() {
       {errorBanner && (
         <div
           role="alert"
-          className="px-5 py-2.5 bg-[rgba(62,22,24,0.88)] border-t border-[var(--danger-border)] flex items-center justify-between gap-3 text-xs text-[var(--danger-text)]"
+          className="px-4 py-2 bg-[var(--status-err-soft)] border-t border-[var(--status-err-border)] flex items-center justify-between gap-3 text-xs text-[var(--status-err-text)]"
         >
           <div className="flex items-center gap-2 min-w-0">
-            <WarningCircle size={15} className="text-[var(--danger)] shrink-0" />
+            <WarningCircle size={14} className="text-[var(--status-err)] shrink-0" />
             <span className="truncate font-mono">{errorBanner}</span>
           </div>
           <button
             onClick={() => setErrorBanner(null)}
             aria-label="Dismiss error"
-            className="text-[var(--danger-text)] hover:text-white shrink-0 cursor-pointer"
+            className="text-[var(--status-err-text)] hover:opacity-75 shrink-0 cursor-pointer"
           >
             <X size={14} />
           </button>

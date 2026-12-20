@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api } from "../lib/tauri";
 import type {
   ActiveDownload,
+  ActiveLoraConfig,
   AppSettings,
   AppTab,
   CatalogModel,
@@ -12,6 +13,7 @@ import type {
   HardwareConfig,
   HardwareSnapshot,
   IsolationStatus,
+  LocalLora,
   LocalModel,
   RuntimeStatus,
   SetupStatus,
@@ -28,10 +30,14 @@ export interface BootstrapStatus {
 }
 
 interface PareState {
+  theme: "light" | "dark";
+  setTheme: (theme: "light" | "dark") => void;
+  toggleTheme: () => void;
   tab: AppTab;
   setTab: (tab: AppTab) => void;
-  modelsSubTab: "local" | "discover";
-  setModelsSubTab: (sub: "local" | "discover") => void;
+  modelsSubTab: "local" | "loras" | "discover";
+  setModelsSubTab: (sub: "local" | "loras" | "discover") => void;
+  openModelsLoras: () => void;
   openModelsDiscover: () => void;
 
   bootstrapping: boolean;
@@ -46,10 +52,17 @@ interface PareState {
 
   isolation: IsolationStatus | null;
   hardware: HardwareSnapshot | null;
+  driveBenchmarking: boolean;
   localModels: LocalModel[];
+  localLoras: LocalLora[];
+  selectedLoras: ActiveLoraConfig[];
   recommendations: CatalogModel[];
   runtime: RuntimeStatus;
   runtimeLoading: boolean;
+  loadingStartedAt: number | null;
+  loadingEstimatedSecs: number | null;
+  loadingModelName: string | null;
+  loadingReadMbps: number | null;
   runtimeError: string | null;
   logs: string[];
   logsClearedAt: number;
@@ -111,6 +124,9 @@ interface PareState {
   startSd: (modelPath: string) => Promise<void>;
   stopEngine: () => Promise<void>;
   deleteModel: (model: LocalModel) => Promise<void>;
+  toggleLora: (lora: LocalLora) => void;
+  setLoraScale: (path: string, scale: number) => void;
+  deleteLora: (lora: LocalLora) => Promise<void>;
 
   startDownload: (params: {
     repoId: string;
@@ -119,6 +135,7 @@ interface PareState {
     mmprojRemotePath: string | null;
   }) => Promise<void>;
   cancelDownload: (downloadId: string) => Promise<void>;
+  dismissDownload: (downloadId: string) => void;
 
   selectConversation: (id: string) => Promise<void>;
   newConversation: () => Promise<void>;
@@ -152,6 +169,7 @@ const DEFAULT_RUNTIME: RuntimeStatus = {
   ngl_used: null,
   ctx_size: null,
   api_base_url: null,
+  active_loras: [],
 };
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -178,11 +196,59 @@ const DEFAULT_UPDATE_DOWNLOAD: UpdateDownloadState = {
 
 let telemetryInFlight = false;
 
+function estimateLoadSecs(
+  sizeBytes: number,
+  hardware: HardwareSnapshot | null,
+  isolation: IsolationStatus | null
+): { estSecs: number; readMbps: number | null } {
+  const sizeMb = Math.max(0, sizeBytes) / (1024 * 1024);
+  const measured = hardware?.detected.drive_read_mbps ?? null;
+  const fallbackMbps = isolation?.is_removable_hint ? 110 : 420;
+  const effectiveMbps = Math.max(15, measured ?? fallbackMbps);
+  const estSecs = Math.max(3, Math.round((sizeMb / effectiveMbps) * 1.15 + 2.5));
+  return { estSecs, readMbps: measured };
+}
+
+function readInitialTheme(): "light" | "dark" {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      return window.localStorage.getItem("pare-theme") === "dark" ? "dark" : "light";
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "light";
+}
+
+function applyThemeToDom(theme: "light" | "dark") {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem("pare-theme", theme);
+    }
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.theme = theme;
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const usePareStore = create<PareState>((set, get) => ({
+  theme: readInitialTheme(),
+  setTheme: (theme) => {
+    applyThemeToDom(theme);
+    set({ theme });
+  },
+  toggleTheme: () => {
+    const next = get().theme === "light" ? "dark" : "light";
+    applyThemeToDom(next);
+    set({ theme: next });
+  },
   tab: "chat",
   setTab: (tab) => set({ tab }),
   modelsSubTab: "local",
   setModelsSubTab: (modelsSubTab) => set({ modelsSubTab }),
+  openModelsLoras: () => set({ tab: "models", modelsSubTab: "loras" }),
   openModelsDiscover: () => set({ tab: "models", modelsSubTab: "discover" }),
 
   bootstrapping: true,
@@ -200,10 +266,17 @@ export const usePareStore = create<PareState>((set, get) => ({
 
   isolation: null,
   hardware: null,
+  driveBenchmarking: false,
   localModels: [],
+  localLoras: [],
+  selectedLoras: [],
   recommendations: [],
   runtime: DEFAULT_RUNTIME,
   runtimeLoading: false,
+  loadingStartedAt: null,
+  loadingEstimatedSecs: null,
+  loadingModelName: null,
+  loadingReadMbps: null,
   runtimeError: null,
   logs: [],
   logsClearedAt: 0,
@@ -313,10 +386,12 @@ export const usePareStore = create<PareState>((set, get) => ({
 
       const pModels = Promise.all([
         api.listLocalModels(),
+        api.listLocalLoras().catch(() => [] as LocalLora[]),
         api.getHfRecommendations(),
-      ]).then(([localModels, recommendations]) =>
+      ]).then(([localModels, localLoras, recommendations]) =>
         set((s) => ({
           localModels,
+          localLoras,
           recommendations,
           bootstrapStatus: { ...s.bootstrapStatus, models: true },
         }))
@@ -352,6 +427,9 @@ export const usePareStore = create<PareState>((set, get) => ({
       if (appSettings.auto_check_updates) {
         void get().checkForUpdates(true);
       }
+      if (get().hardware && get().hardware?.detected.drive_read_mbps === null && !get().runtimeLoading) {
+        void get().benchmarkDrive();
+      }
     } catch (e) {
       set({ errorBanner: String(e) });
     } finally {
@@ -386,25 +464,36 @@ export const usePareStore = create<PareState>((set, get) => ({
   refreshModelsAndCatalog: async () => {
     set({ rescanningModels: true });
     try {
-      const [localModels, recommendations, setupStatus] = await Promise.all([
+      const [localModels, localLoras, recommendations, setupStatus] = await Promise.all([
         api.listLocalModels(),
+        api.listLocalLoras().catch(() => [] as LocalLora[]),
         api.getHfRecommendations(),
         api.getSetupStatus(),
       ]);
-      set({ localModels, recommendations, setupStatus });
+      set((s) => ({
+        localModels,
+        localLoras,
+        selectedLoras: s.selectedLoras.filter((sel) =>
+          localLoras.some((l) => l.path === sel.path)
+        ),
+        recommendations,
+        setupStatus,
+      }));
     } finally {
       set({ rescanningModels: false });
     }
   },
 
   refreshAfterSetup: async () => {
-    const [setupStatus, hardware, localModels, recommendations] = await Promise.all([
-      api.getSetupStatus(),
-      api.getHardwareSnapshot(),
-      api.listLocalModels(),
-      api.getHfRecommendations(),
-    ]);
-    set({ setupStatus, hardware, localModels, recommendations });
+    const [setupStatus, hardware, localModels, localLoras, recommendations] =
+      await Promise.all([
+        api.getSetupStatus(),
+        api.getHardwareSnapshot(),
+        api.listLocalModels(),
+        api.listLocalLoras().catch(() => [] as LocalLora[]),
+        api.getHfRecommendations(),
+      ]);
+    set({ setupStatus, hardware, localModels, localLoras, recommendations });
   },
 
   saveHardwareConfig: async (cfg) => {
@@ -418,25 +507,54 @@ export const usePareStore = create<PareState>((set, get) => ({
   },
 
   benchmarkDrive: async () => {
+    if (get().driveBenchmarking) return;
+    set({ driveBenchmarking: true });
     try {
       await api.benchmarkDriveSpeed();
       const hardware = await api.getHardwareSnapshot();
       set({ hardware });
     } catch (e) {
       set({ errorBanner: String(e) });
+    } finally {
+      set({ driveBenchmarking: false });
     }
   },
 
   startLlm: async (modelPath) => {
-    set({ runtimeLoading: true, runtimeError: null, errorBanner: null });
+    const model = get().localModels.find((m) => m.path === modelPath);
+    const totalBytes = (model?.size_bytes ?? 0) + (model?.mmproj_size_bytes ?? 0);
+    const { estSecs, readMbps } = estimateLoadSecs(
+      totalBytes,
+      get().hardware,
+      get().isolation
+    );
+    set({
+      runtimeLoading: true,
+      loadingStartedAt: Date.now(),
+      loadingEstimatedSecs: estSecs,
+      loadingModelName: model?.name ?? null,
+      loadingReadMbps: readMbps,
+      runtimeError: null,
+      errorBanner: null,
+    });
     try {
-      const runtime = await api.startLlmModel(modelPath);
+      const runtime = await api.startLlmModel(modelPath, []);
       const logs = await api.getRuntimeLogs();
-      set({ runtime, logs, runtimeLoading: false });
+      set({
+        runtime,
+        logs,
+        runtimeLoading: false,
+        loadingStartedAt: null,
+        loadingEstimatedSecs: null,
+        loadingModelName: null,
+      });
     } catch (e) {
       const logs = await api.getRuntimeLogs().catch(() => []);
       set({
         runtimeLoading: false,
+        loadingStartedAt: null,
+        loadingEstimatedSecs: null,
+        loadingModelName: null,
         runtimeError: String(e),
         errorBanner: String(e),
         logs,
@@ -445,15 +563,39 @@ export const usePareStore = create<PareState>((set, get) => ({
   },
 
   startSd: async (modelPath) => {
-    set({ runtimeLoading: true, runtimeError: null, errorBanner: null });
+    const model = get().localModels.find((m) => m.path === modelPath);
+    const { estSecs, readMbps } = estimateLoadSecs(
+      model?.size_bytes ?? 0,
+      get().hardware,
+      get().isolation
+    );
+    set({
+      runtimeLoading: true,
+      loadingStartedAt: Date.now(),
+      loadingEstimatedSecs: estSecs,
+      loadingModelName: model?.name ?? null,
+      loadingReadMbps: readMbps,
+      runtimeError: null,
+      errorBanner: null,
+    });
     try {
       const runtime = await api.startSdModel(modelPath);
       const logs = await api.getRuntimeLogs();
-      set({ runtime, logs, runtimeLoading: false });
+      set({
+        runtime,
+        logs,
+        runtimeLoading: false,
+        loadingStartedAt: null,
+        loadingEstimatedSecs: null,
+        loadingModelName: null,
+      });
     } catch (e) {
       const logs = await api.getRuntimeLogs().catch(() => []);
       set({
         runtimeLoading: false,
+        loadingStartedAt: null,
+        loadingEstimatedSecs: null,
+        loadingModelName: null,
         runtimeError: String(e),
         errorBanner: String(e),
         logs,
@@ -467,9 +609,23 @@ export const usePareStore = create<PareState>((set, get) => ({
       await api.stopRuntime();
       const runtime = await api.getRuntimeStatus();
       const logs = await api.getRuntimeLogs();
-      set({ runtime, logs, runtimeLoading: false, isGenerating: false });
+      set({
+        runtime,
+        logs,
+        runtimeLoading: false,
+        loadingStartedAt: null,
+        loadingEstimatedSecs: null,
+        loadingModelName: null,
+        isGenerating: false,
+      });
     } catch (e) {
-      set({ runtimeLoading: false, errorBanner: String(e) });
+      set({
+        runtimeLoading: false,
+        loadingStartedAt: null,
+        loadingEstimatedSecs: null,
+        loadingModelName: null,
+        errorBanner: String(e),
+      });
     }
   },
 
@@ -482,6 +638,37 @@ export const usePareStore = create<PareState>((set, get) => ({
       await get().refreshModelsAndCatalog();
       const runtime = await api.getRuntimeStatus();
       set({ runtime });
+    } catch (e) {
+      set({ errorBanner: String(e) });
+    }
+  },
+
+  toggleLora: (lora) => {
+    set((s) => {
+      const exists = s.selectedLoras.some((l) => l.path === lora.path);
+      return {
+        selectedLoras: exists
+          ? s.selectedLoras.filter((l) => l.path !== lora.path)
+          : [...s.selectedLoras, { path: lora.path, scale: 0.8 }],
+      };
+    });
+  },
+
+  setLoraScale: (path, scale) => {
+    set((s) => ({
+      selectedLoras: s.selectedLoras.map((l) =>
+        l.path === path ? { ...l, scale } : l
+      ),
+    }));
+  },
+
+  deleteLora: async (lora) => {
+    try {
+      await api.deleteLocalLora(lora.path);
+      set((s) => ({
+        selectedLoras: s.selectedLoras.filter((l) => l.path !== lora.path),
+      }));
+      await get().refreshModelsAndCatalog();
     } catch (e) {
       set({ errorBanner: String(e) });
     }
@@ -578,6 +765,7 @@ export const usePareStore = create<PareState>((set, get) => ({
         }
       );
       await get().refreshModelsAndCatalog();
+      get().dismissDownload(downloadId);
     } catch (e) {
       set((s) => {
         const cur = s.downloads[downloadId];
@@ -595,6 +783,15 @@ export const usePareStore = create<PareState>((set, get) => ({
 
   cancelDownload: async (downloadId) => {
     await api.cancelHfDownload(downloadId);
+  },
+
+  dismissDownload: (downloadId) => {
+    set((s) => {
+      if (!(downloadId in s.downloads)) return s;
+      const next = { ...s.downloads };
+      delete next[downloadId];
+      return { downloads: next };
+    });
   },
 
   selectConversation: async (id) => {
@@ -886,9 +1083,14 @@ export const usePareStore = create<PareState>((set, get) => ({
 
   generateSdImage: async (req) => {
     const isIncognito = get().incognito;
+    const activeLoras = get().selectedLoras;
     set({ isGeneratingImage: true, errorBanner: null });
     try {
-      const rec = await api.generateImage({ ...req, incognito: isIncognito });
+      const rec = await api.generateImage({
+        ...req,
+        incognito: isIncognito,
+        loras: activeLoras,
+      });
       if (isIncognito) {
         set((s) => ({
           incognitoImages: s.incognito ? [rec, ...s.incognitoImages] : [],

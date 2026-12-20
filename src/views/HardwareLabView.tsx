@@ -1,16 +1,13 @@
 import {
-  Check,
   CheckCircle,
-  Cpu,
   DownloadSimple,
   FloppyDisk,
   Gauge,
-  HardDrive,
-  Sliders,
   Warning,
 } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { FitBadge } from "../components/FitBadge";
+import { Select } from "../components/Select";
 import { formatMb } from "../lib/format";
 import { usePareStore } from "../store/usePareStore";
 import type { HardwareConfig } from "../types/pare";
@@ -22,9 +19,9 @@ export function HardwareLabView() {
   const localModels = usePareStore((s) => s.localModels);
   const saveHardwareConfig = usePareStore((s) => s.saveHardwareConfig);
   const benchmarkDrive = usePareStore((s) => s.benchmarkDrive);
+  const driveBenchmarking = usePareStore((s) => s.driveBenchmarking);
 
   const [draft, setDraft] = useState<HardwareConfig | null>(null);
-  const [benching, setBenching] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
@@ -113,37 +110,42 @@ export function HardwareLabView() {
     : null;
 
   const handleBench = async () => {
-    setBenching(true);
-    try {
-      await benchmarkDrive();
-    } finally {
-      setBenching(false);
-    }
+    await benchmarkDrive();
   };
 
   return (
     <div className="h-full overflow-y-auto bg-[var(--bg-canvas)] p-6">
-      <div className="max-w-6xl mx-auto space-y-6">
-        {/* Top Detected Telemetry Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-[var(--bg-card)] border border-[var(--border-default)] rounded-2xl p-5 space-y-3">
+      <div className="max-w-5xl mx-auto space-y-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h1 className="text-[22px] font-normal tracking-[-0.015em] text-[var(--text-primary)]">
+            Device & hardware limits
+          </h1>
+          <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+            {eff.active_backend.toUpperCase()} · {formatMb(eff.vram_total_mb)} GPU ·{" "}
+            {formatMb(eff.ram_available_mb)} Free RAM · {eff.cpu_threads}T
+          </span>
+        </div>
+
+        {/* Unified 3-Column Spec Sheet */}
+        <div className="bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[var(--border-default)] overflow-hidden">
+          <div className="p-5 space-y-3">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[var(--text-secondary)]">
+              <span className="text-[var(--text-muted)] font-medium">
                 Graphics card (GPU)
               </span>
               <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                className={`text-[11px] font-medium ${
                   det.cuda_runtime_available
-                    ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
-                    : "bg-[var(--danger-soft)] border-[var(--danger-border)] text-[var(--danger-text)]"
+                    ? "text-[var(--status-ok-text)]"
+                    : "text-[var(--status-err-text)]"
                 }`}
               >
-                {det.cuda_runtime_available ? "GPU ready" : "No GPU engine"}
+                {det.cuda_runtime_available ? "CUDA ready" : "No GPU engine"}
               </span>
             </div>
             {gpu ? (
               <>
-                <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                <div className="text-[13.5px] font-medium text-[var(--text-primary)] truncate">
                   {gpu.name}
                 </div>
                 <div className="space-y-1.5">
@@ -156,9 +158,9 @@ export function HardwareLabView() {
                       {gpu.utilization_pct}%
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+                  <div className="h-[3px] rounded-full bg-[var(--bg-strong)] overflow-hidden">
                     <div
-                      className="h-full bg-[var(--spruce)] transition-all duration-300"
+                      className="h-full bg-[var(--status-ok)] transition-all duration-150"
                       style={{
                         width: `${Math.min(
                           100,
@@ -171,19 +173,21 @@ export function HardwareLabView() {
               </>
             ) : (
               <div className="text-xs text-[var(--text-secondary)]">
-                No NVIDIA GPU detected via nvidia-smi. CPU fallback active.
+                No NVIDIA GPU detected. CPU fallback active.
               </div>
             )}
           </div>
 
-          <div className="bg-[var(--bg-card)] border border-[var(--border-default)] rounded-2xl p-5 space-y-3">
+          <div className="p-5 space-y-3">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[var(--text-secondary)]">
+              <span className="text-[var(--text-muted)] font-medium">
                 Processor & memory (RAM)
               </span>
-              <Cpu size={15} className="text-[var(--sky)]" />
+              <span className="font-mono tabular-nums text-[11px] text-[var(--text-secondary)]">
+                {det.cpu_physical_cores}C / {det.cpu_logical_cores}T
+              </span>
             </div>
-            <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
+            <div className="text-[13.5px] font-medium text-[var(--text-primary)] truncate">
               {det.cpu_brand}
             </div>
             <div className="space-y-1.5">
@@ -191,13 +195,11 @@ export function HardwareLabView() {
                 <span>
                   {formatMb(det.ram_used_mb)} / {formatMb(det.ram_total_mb)}
                 </span>
-                <span>
-                  {det.cpu_physical_cores}C / {det.cpu_logical_cores}T
-                </span>
+                <span>{formatMb(det.ram_available_mb)} free</span>
               </div>
-              <div className="h-2 rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+              <div className="h-[3px] rounded-full bg-[var(--bg-strong)] overflow-hidden">
                 <div
-                  className="h-full bg-[var(--sky)] transition-all duration-300"
+                  className="h-full bg-[var(--text-primary)] transition-all duration-150"
                   style={{
                     width: `${Math.min(
                       100,
@@ -209,122 +211,119 @@ export function HardwareLabView() {
             </div>
           </div>
 
-          <div className="bg-[var(--bg-card)] border border-[var(--border-default)] rounded-2xl p-5 space-y-3">
+          <div className="p-5 space-y-3">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[var(--text-secondary)]">
-                USB drive read speed
-              </span>
-              <HardDrive size={15} className="text-[var(--accent)]" />
-            </div>
-            <div className="text-base font-semibold font-mono tabular-nums text-[var(--text-primary)]">
-              {det.drive_read_mbps !== null
-                ? `${det.drive_read_mbps.toFixed(1)} MB/s`
-                : "Not tested yet"}
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-[var(--text-secondary)]">
-                {det.drive_read_mbps !== null && det.drive_read_mbps < 120
-                  ? "Slower USB — try turning on USB safe loading"
-                  : "Measures how fast models load from this drive"}
+              <span className="text-[var(--text-muted)] font-medium">
+                USB sequential read
               </span>
               <button
                 onClick={handleBench}
-                disabled={benching}
-                className="shrink-0 h-8 px-3 rounded-lg bg-[var(--bg-control)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-default)] disabled:text-[var(--text-muted)] text-xs font-medium text-[var(--accent-text)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                disabled={driveBenchmarking}
+                className="text-xs font-medium text-[var(--accent-text)] hover:underline disabled:text-[var(--text-disabled)] inline-flex items-center gap-1 cursor-pointer"
               >
-                <Gauge size={14} />
-                {benching ? "Testing..." : "Test speed"}
+                <Gauge size={13} />
+                {driveBenchmarking ? "Measuring..." : "Benchmark"}
               </button>
             </div>
-            {benching && (
-              <div className="h-1.5 w-full rounded-full bg-[var(--bg-canvas)] overflow-hidden">
+            <div className="text-[22px] font-normal tracking-[-0.015em] font-mono tabular-nums text-[var(--text-primary)]">
+              {det.drive_read_mbps !== null
+                ? `${det.drive_read_mbps.toFixed(1)} MB/s`
+                : driveBenchmarking
+                ? "Measuring..."
+                : "Not measured"}
+            </div>
+            {driveBenchmarking ? (
+              <div className="h-[3px] w-full rounded-full bg-[var(--bg-strong)] overflow-hidden">
                 <div className="h-full bg-[var(--accent)] pare-progress-indeterminate" />
+              </div>
+            ) : (
+              <div className="text-xs text-[var(--text-secondary)]">
+                {det.drive_read_mbps !== null && det.drive_read_mbps < 120
+                  ? "Slower USB: enable USB safe loading below."
+                  : "Measures model weight load throughput."}
               </div>
             )}
           </div>
         </div>
 
-        {/* Installed AI Engines & Setup Card */}
-        <div className="bg-[var(--bg-panel)] border border-[var(--border-default)] rounded-2xl p-4 px-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-[var(--text-primary)]">
-              Installed AI engines{" "}
+        {/* Installed AI Engines Strip */}
+        <div className="bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <span className="font-medium text-[var(--text-primary)]">
+              Engines{" "}
               <span className="font-mono font-normal text-[var(--text-muted)]">
                 (.pare/runtimes/)
               </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {[
-                { label: "CPU engine", ok: det.cpu_runtime_available },
-                { label: "NVIDIA GPU engine", ok: det.cuda_runtime_available },
-                { label: "Image engine", ok: det.sd_runtime_available },
-              ].map((eng) => (
+            </span>
+
+            {[
+              { label: "CPU", ok: det.cpu_runtime_available },
+              { label: "CUDA GPU", ok: det.cuda_runtime_available },
+              { label: "Image SD", ok: det.sd_runtime_available },
+            ].map((eng) => (
+              <span
+                key={eng.label}
+                className={`inline-flex items-center gap-1.5 font-medium ${
+                  eng.ok ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"
+                }`}
+              >
                 <span
-                  key={eng.label}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-medium ${
-                    eng.ok
-                      ? "bg-[var(--spruce-soft)] border-[var(--spruce-border)] text-[var(--spruce-text)]"
-                      : "bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-muted)]"
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    eng.ok ? "bg-[var(--status-ok)]" : "bg-[var(--border-strong)]"
                   }`}
-                >
-                  {eng.ok ? (
-                    <Check size={12} weight="bold" />
-                  ) : (
-                    <span className="w-2 h-2 rounded-full border border-current opacity-60" />
-                  )}
-                  {eng.label}
-                </span>
-              ))}
-              {setupStatus?.needs_setup && (
-                <span className="text-[var(--ochre-text)] font-medium">
-                  Setup needed
-                </span>
-              )}
-            </div>
+                />
+                {eng.label}
+              </span>
+            ))}
+
+            {setupStatus?.needs_setup && (
+              <span className="text-[var(--status-warn-text)] font-medium">
+                Setup needed
+              </span>
+            )}
           </div>
 
           <button
             onClick={() => setSetupWizardOpen(true)}
-            className="h-9 px-4 rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-control-hover)] border border-[var(--border-default)] text-xs font-semibold text-[var(--accent-text)] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            className="h-8 px-3 rounded-lg bg-[var(--bg-panel)] hover:bg-[var(--bg-subtle)] border border-[var(--border-default)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
           >
-            <DownloadSimple size={15} weight="bold" />
-            Install / update engines
+            <DownloadSimple size={13} weight="bold" className="text-[var(--accent)]" />
+            Manage engines
           </button>
         </div>
 
-        {/* Custom Hardware Config & Live Fit Preview (no nested bordered boxes) */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 bg-[var(--bg-panel)] border border-[var(--border-default)] rounded-2xl p-6 space-y-6">
-            <div className="flex items-center justify-between flex-wrap gap-3 pb-4 border-b border-[var(--border-subtle)]">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
-                  <Sliders size={17} className="text-[var(--accent)]" />
+        {/* Lower Split: Custom Device Settings + Model Fit Preview */}
+        <div className="bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-default)] overflow-hidden">
+          <div className="lg:col-span-2 p-6 space-y-6">
+            <div className="flex items-center justify-between flex-wrap gap-3 pb-4 border-b border-[var(--border-soft)]">
+              <div>
+                <h2 className="text-[16px] font-medium text-[var(--text-primary)]">
                   Custom device settings
-                </div>
-                <p className="text-xs text-[var(--text-secondary)]">
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                   Cap how much GPU or RAM memory PARE uses, or simulate another PC.
                 </p>
               </div>
 
               {savedNotice && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--spruce-soft)] border border-[var(--spruce-border)] text-xs font-medium text-[var(--spruce-text)]">
-                  <CheckCircle size={14} weight="fill" /> Saved to USB
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--status-ok-text)]">
+                  <CheckCircle size={14} weight="fill" /> Saved
                 </span>
               )}
             </div>
 
-            {/* Quick Spec Presets */}
-            <div className="space-y-2.5">
+            {/* Quick Presets */}
+            <div className="space-y-2">
               <div className="text-xs font-medium text-[var(--text-secondary)]">
                 Quick presets
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {[
-                  { id: "native", label: "This computer (Auto)" },
+                  { id: "native", label: "This PC (Auto)" },
                   { id: "vram4", label: "4 GB laptop GPU" },
                   { id: "vram8", label: "8 GB mid GPU" },
-                  { id: "vram12", label: "12 GB workstation" },
-                  { id: "cpu", label: "No GPU (CPU only)" },
+                  { id: "vram12", label: "12 GB GPU" },
+                  { id: "cpu", label: "CPU only" },
                 ].map((p) => {
                   const selected = activePreset === p.id;
                   return (
@@ -335,10 +334,10 @@ export function HardwareLabView() {
                           p.id as "native" | "vram4" | "vram8" | "vram12" | "cpu"
                         )
                       }
-                      className={`px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer border transition-colors ${
+                      className={`px-3 py-1.5 rounded-lg text-xs cursor-pointer border transition-colors duration-150 ${
                         selected
-                          ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-text)] font-semibold"
-                          : "bg-[var(--bg-card)] hover:bg-[var(--bg-control-hover)] border-[var(--border-default)] text-[var(--text-primary)]"
+                          ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-text)] font-medium"
+                          : "bg-[var(--bg-panel)] hover:bg-[var(--bg-subtle)] border-[var(--border-default)] text-[var(--text-primary)]"
                       }`}
                     >
                       {p.label}
@@ -348,19 +347,18 @@ export function HardwareLabView() {
               </div>
             </div>
 
-            {/* Override Toggles & Sliders (flush section divider) */}
-            <div className="pt-5 border-t border-[var(--border-subtle)] space-y-4">
+            {/* Override Limits */}
+            <div className="pt-5 border-t border-[var(--border-soft)] space-y-4">
               <label
                 htmlFor="hw-override-toggle"
                 className="flex items-center justify-between gap-4 cursor-pointer"
               >
                 <div>
-                  <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  <div className="text-xs font-medium text-[var(--text-primary)]">
                     Use custom GPU / RAM limits
                   </div>
                   <div className="text-xs text-[var(--text-secondary)] mt-0.5">
-                    Caps maximum memory usage or previews how models run on target
-                    hardware.
+                    Caps maximum memory usage or simulates another machine.
                   </div>
                 </div>
                 <input
@@ -386,7 +384,7 @@ export function HardwareLabView() {
               </label>
 
               {draft.override_enabled && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[var(--border-subtle)]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[var(--border-soft)]">
                   <div className="space-y-2">
                     <div className="flex justify-between text-xs">
                       <label
@@ -395,7 +393,7 @@ export function HardwareLabView() {
                       >
                         Custom VRAM budget
                       </label>
-                      <span className="font-mono tabular-nums text-[var(--ochre-text)]">
+                      <span className="font-mono tabular-nums text-[var(--text-primary)]">
                         {formatMb(draft.custom_vram_mb ?? 0)}
                       </span>
                     </div>
@@ -412,7 +410,7 @@ export function HardwareLabView() {
                           custom_vram_mb: parseInt(e.target.value, 10),
                         })
                       }
-                      className="w-full accent-[var(--ochre)]"
+                      className="pare-range"
                     />
                   </div>
 
@@ -424,7 +422,7 @@ export function HardwareLabView() {
                       >
                         Custom RAM budget
                       </label>
-                      <span className="font-mono tabular-nums text-[var(--ochre-text)]">
+                      <span className="font-mono tabular-nums text-[var(--text-primary)]">
                         {formatMb(draft.custom_ram_mb ?? det.ram_total_mb)}
                       </span>
                     </div>
@@ -441,15 +439,15 @@ export function HardwareLabView() {
                           custom_ram_mb: parseInt(e.target.value, 10),
                         })
                       }
-                      className="w-full accent-[var(--ochre)]"
+                      className="pare-range"
                     />
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Runtime Engine Flags */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-5 border-t border-[var(--border-subtle)] text-xs">
+            {/* Engine Controls with Custom Selects */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-5 border-t border-[var(--border-soft)] text-xs">
               <div className="space-y-1.5">
                 <label
                   htmlFor="hw-backend"
@@ -457,21 +455,21 @@ export function HardwareLabView() {
                 >
                   Run AI on
                 </label>
-                <select
+                <Select
                   id="hw-backend"
                   value={draft.backend}
-                  onChange={(e) =>
+                  onChange={(v) =>
                     setDraft({
                       ...draft,
-                      backend: e.target.value as HardwareConfig["backend"],
+                      backend: v as HardwareConfig["backend"],
                     })
                   }
-                  className="w-full h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl px-3 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
-                >
-                  <option value="auto">Automatic (use GPU if available)</option>
-                  <option value="cuda">Always use GPU (NVIDIA)</option>
-                  <option value="cpu">Always use CPU (processor only)</option>
-                </select>
+                  options={[
+                    { value: "auto", label: "Automatic (GPU if available)" },
+                    { value: "cuda", label: "Always GPU (NVIDIA)" },
+                    { value: "cpu", label: "Always CPU (processor only)" },
+                  ]}
+                />
               </div>
 
               <div className="space-y-1.5">
@@ -481,20 +479,17 @@ export function HardwareLabView() {
                 >
                   Conversation memory
                 </label>
-                <select
+                <Select
                   id="hw-ctx"
-                  value={draft.ctx_size}
-                  onChange={(e) =>
-                    setDraft({ ...draft, ctx_size: parseInt(e.target.value, 10) })
+                  value={String(draft.ctx_size)}
+                  onChange={(v) =>
+                    setDraft({ ...draft, ctx_size: parseInt(v, 10) })
                   }
-                  className="w-full h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl px-3 font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
-                >
-                  {[2048, 4096, 8192, 16384, 32768].map((c) => (
-                    <option key={c} value={c}>
-                      {c.toLocaleString()} words/tokens
-                    </option>
-                  ))}
-                </select>
+                  options={[2048, 4096, 8192, 16384, 32768].map((c) => ({
+                    value: String(c),
+                    label: `${c.toLocaleString()} tokens`,
+                  }))}
+                />
               </div>
 
               <div className="space-y-1.5">
@@ -505,20 +500,21 @@ export function HardwareLabView() {
                   Graphics card offload
                 </label>
                 <div className="flex items-center gap-2">
-                  <select
+                  <Select
                     id="hw-offload"
                     value={draft.gpu_layers_mode}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       setDraft({
                         ...draft,
-                        gpu_layers_mode: e.target.value as "auto" | "manual",
+                        gpu_layers_mode: v as "auto" | "manual",
                       })
                     }
-                    className="flex-1 h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl px-3 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
-                  >
-                    <option value="auto">Automatic (recommended)</option>
-                    <option value="manual">Manual layer count</option>
-                  </select>
+                    className="flex-1"
+                    options={[
+                      { value: "auto", label: "Automatic (recommended)" },
+                      { value: "manual", label: "Manual layer count" },
+                    ]}
+                  />
                   {draft.gpu_layers_mode === "manual" && (
                     <input
                       aria-label="Manual GPU layer count"
@@ -532,7 +528,7 @@ export function HardwareLabView() {
                           gpu_layers_manual: parseInt(e.target.value || "0", 10),
                         })
                       }
-                      className="w-20 h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl px-2.5 font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
+                      className="w-20 h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-lg px-2.5 font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-strong)]"
                     />
                   )}
                 </div>
@@ -545,21 +541,21 @@ export function HardwareLabView() {
                 >
                   Memory compression
                 </label>
-                <select
+                <Select
                   id="hw-kv"
                   value={draft.kv_cache_type}
-                  onChange={(e) =>
+                  onChange={(v) =>
                     setDraft({
                       ...draft,
-                      kv_cache_type: e.target.value as HardwareConfig["kv_cache_type"],
+                      kv_cache_type: v as HardwareConfig["kv_cache_type"],
                     })
                   }
-                  className="w-full h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl px-3 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
-                >
-                  <option value="q8_0">Balanced (saves 45% GPU memory)</option>
-                  <option value="q4_0">High savings (smallest GPU memory)</option>
-                  <option value="f16">Uncompressed (highest quality)</option>
-                </select>
+                  options={[
+                    { value: "q8_0", label: "Balanced (q8_0, saves 45% VRAM)" },
+                    { value: "q4_0", label: "Compact (q4_0, smallest VRAM)" },
+                    { value: "f16", label: "Uncompressed (f16, max quality)" },
+                  ]}
+                />
               </div>
 
               <div className="space-y-1.5">
@@ -567,7 +563,7 @@ export function HardwareLabView() {
                   htmlFor="hw-threads"
                   className="block text-xs font-medium text-[var(--text-secondary)]"
                 >
-                  CPU cores to use (0 = Auto)
+                  CPU threads (0 = Auto)
                 </label>
                 <input
                   id="hw-threads"
@@ -581,7 +577,7 @@ export function HardwareLabView() {
                       cpu_threads: parseInt(e.target.value || "0", 10),
                     })
                   }
-                  className="w-full h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl px-3 font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
+                  className="w-full h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-lg px-3 font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-strong)]"
                 />
               </div>
 
@@ -590,29 +586,29 @@ export function HardwareLabView() {
                   htmlFor="hw-flash"
                   className="block text-xs font-medium text-[var(--text-secondary)]"
                 >
-                  Speed boost (Flash Attention)
+                  Flash Attention
                 </label>
-                <select
+                <Select
                   id="hw-flash"
                   value={draft.flash_attn}
-                  onChange={(e) =>
+                  onChange={(v) =>
                     setDraft({
                       ...draft,
-                      flash_attn: e.target.value as HardwareConfig["flash_attn"],
+                      flash_attn: v as HardwareConfig["flash_attn"],
                     })
                   }
-                  className="w-full h-9 bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl px-3 text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)]"
-                >
-                  <option value="auto">Automatic</option>
-                  <option value="on">Always on</option>
-                  <option value="off">Off</option>
-                </select>
+                  options={[
+                    { value: "auto", label: "Automatic" },
+                    { value: "on", label: "Always on" },
+                    { value: "off", label: "Off" },
+                  ]}
+                />
               </div>
             </div>
 
-            {/* Portability & SD Checkboxes (flush grid, no nested border) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-5 border-t border-[var(--border-subtle)] text-xs">
-              <label className="flex items-center gap-2.5 py-1.5 cursor-pointer text-[var(--text-primary)]">
+            {/* Portability Checkboxes */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-5 border-t border-[var(--border-soft)] text-xs">
+              <label className="flex items-center gap-2 py-1 cursor-pointer text-[var(--text-primary)]">
                 <input
                   type="checkbox"
                   checked={draft.no_mmap}
@@ -622,7 +618,7 @@ export function HardwareLabView() {
                 <span>USB safe loading</span>
               </label>
 
-              <label className="flex items-center gap-2.5 py-1.5 cursor-pointer text-[var(--text-primary)]">
+              <label className="flex items-center gap-2 py-1 cursor-pointer text-[var(--text-primary)]">
                 <input
                   type="checkbox"
                   checked={draft.sd_offload_to_cpu}
@@ -634,7 +630,7 @@ export function HardwareLabView() {
                 <span>Low-VRAM image mode</span>
               </label>
 
-              <label className="flex items-center gap-2.5 py-1.5 cursor-pointer text-[var(--text-primary)]">
+              <label className="flex items-center gap-2 py-1 cursor-pointer text-[var(--text-primary)]">
                 <input
                   type="checkbox"
                   checked={draft.clear_cache_on_exit}
@@ -643,55 +639,49 @@ export function HardwareLabView() {
                   }
                   className="w-4 h-4 accent-[var(--accent)]"
                 />
-                <span>Clear temp files on close</span>
+                <span>Clear temp on close</span>
               </label>
             </div>
 
-            <div className="flex items-center justify-between flex-wrap gap-3 pt-4 border-t border-[var(--border-subtle)]">
-              <div className="text-xs font-mono tabular-nums text-[var(--text-secondary)]">
-                Active: {eff.active_backend.toUpperCase()} ·{" "}
-                {formatMb(eff.vram_total_mb)} GPU · {formatMb(eff.ram_available_mb)}{" "}
-                Free RAM · {eff.cpu_threads} cores
-              </div>
+            <div className="flex items-center justify-end pt-4 border-t border-[var(--border-soft)]">
               <button
                 onClick={() => applyAndSave(draft)}
-                className="h-9 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="h-9 px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
               >
-                <FloppyDisk size={15} weight="bold" />
+                <FloppyDisk size={14} weight="bold" />
                 Save settings
               </button>
             </div>
           </div>
 
-          {/* Live Impact Preview on Local Models (flush list directly inside panel) */}
-          <div className="bg-[var(--bg-panel)] border border-[var(--border-default)] rounded-2xl p-5 space-y-4">
+          {/* Right Column: Live Model Fit Preview */}
+          <div className="bg-[var(--bg-panel)] p-5 space-y-4">
             <div className="space-y-1">
-              <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                How your models will run
-              </h3>
+              <h2 className="text-[16px] font-medium text-[var(--text-primary)]">
+                Model fit preview
+              </h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                Preview of how each model on your USB drive fits these settings.
+                How local models run under these settings.
               </p>
             </div>
 
             {isDirty ? (
-              <div className="p-3 rounded-xl bg-[var(--ochre-soft)] border border-[var(--ochre-border)] text-xs text-[var(--ochre-text)] flex items-start gap-2">
-                <Warning size={15} className="shrink-0 mt-0.5" />
+              <div className="p-3 rounded-lg bg-[var(--status-warn-soft)] border border-[var(--status-warn-border)] text-xs text-[var(--status-warn-text)] flex items-start gap-2">
+                <Warning size={14} className="shrink-0 mt-0.5" />
                 <span>
-                  Unsaved changes — click Save settings to recalculate model fit
-                  and launch flags.
+                  Unsaved changes: click Save settings to recalculate model fit.
                 </span>
               </div>
             ) : (
               eff.is_overridden && (
-                <div className="p-3 rounded-xl bg-[var(--ochre-soft)] border border-[var(--ochre-border)] text-xs text-[var(--ochre-text)] flex items-start gap-2">
-                  <Warning size={15} className="shrink-0 mt-0.5" />
+                <div className="p-3 rounded-lg bg-[var(--status-warn-soft)] border border-[var(--status-warn-border)] text-xs text-[var(--status-warn-text)] flex items-start gap-2">
+                  <Warning size={14} className="shrink-0 mt-0.5" />
                   <span>Custom hardware limits are active.</span>
                 </div>
               )
             )}
 
-            <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+            <div className="divide-y divide-[var(--border-soft)] border-t border-[var(--border-soft)]">
               {localModels.length === 0 ? (
                 <div className="py-4 text-xs text-[var(--text-muted)]">
                   No local models found yet.
@@ -700,7 +690,7 @@ export function HardwareLabView() {
                 localModels.map((m) => (
                   <div key={m.path} className="py-3.5 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                      <span className="text-xs font-medium text-[var(--text-primary)] truncate">
                         {m.name}
                       </span>
                       <FitBadge fit={m.fit} compact />

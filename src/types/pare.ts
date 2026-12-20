@@ -140,6 +140,10 @@ export interface HfSearchResult {
   pipeline_tag: string | null;
   tags: string[];
   last_modified: string | null;
+  gated: boolean;
+  library_name: string | null;
+  runtime_supported: boolean;
+  compatibility_note: string | null;
 }
 
 export interface HfRepoFile {
@@ -148,9 +152,26 @@ export interface HfRepoFile {
   size_bytes: number;
   quant: string;
   is_mmproj: boolean;
+  is_lora: boolean;
   paired_mmproj: string | null;
   paired_mmproj_size: number;
+  runtime_supported: boolean;
+  compatibility_note: string | null;
   fit: FitAssessment;
+}
+
+export interface LocalLora {
+  id: string;
+  name: string;
+  filename: string;
+  path: string;
+  size_bytes: number;
+  architecture: string | null;
+}
+
+export interface ActiveLoraConfig {
+  path: string;
+  scale: number;
 }
 
 export type DownloadEvent =
@@ -198,6 +219,7 @@ export interface RuntimeStatus {
   ngl_used: number | null;
   ctx_size: number | null;
   api_base_url: string | null;
+  active_loras?: string[];
 }
 
 export interface Conversation {
@@ -218,6 +240,7 @@ export interface ChatMessage {
   images: string[];
   tokens_per_sec: number | null;
   completion_tokens: number | null;
+  sources?: WebSearchResult[];
   created_at: string;
 }
 
@@ -268,6 +291,7 @@ export interface ImageGenRequest {
   cfg_scale: number;
   seed: number;
   incognito?: boolean;
+  loras?: ActiveLoraConfig[];
 }
 
 export interface GeneratedImageRecord {

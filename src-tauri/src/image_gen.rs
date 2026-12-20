@@ -1,11 +1,12 @@
 use crate::db::{Database, GeneratedImageRecord};
 use crate::portable::PortablePaths;
+use crate::runtime::ActiveLoraConfig;
 use base64::Engine as _;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -20,6 +21,45 @@ pub struct ImageGenRequest {
     pub seed: i64,
     #[serde(default)]
     pub incognito: bool,
+    #[serde(default)]
+    pub loras: Vec<ActiveLoraConfig>,
+}
+
+pub fn compose_sd_prompt_with_loras(
+    prompt: &str,
+    loras: &[ActiveLoraConfig],
+    loras_dir: &Path,
+) -> String {
+    if loras.is_empty() {
+        return prompt.to_string();
+    }
+    let canon_loras_dir = fs::canonicalize(loras_dir).unwrap_or_else(|_| loras_dir.to_path_buf());
+    let mut result = prompt.to_string();
+    let lower_prompt = prompt.to_lowercase();
+
+    for lora in loras {
+        let p = PathBuf::from(lora.path.trim());
+        let Ok(canon) = fs::canonicalize(&p) else {
+            continue;
+        };
+        if !canon.is_file() || !canon.starts_with(&canon_loras_dir) {
+            continue;
+        }
+        let Some(stem) = canon.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if stem.is_empty() {
+            continue;
+        }
+        let needle = format!("<lora:{}:", stem.to_lowercase());
+        if lower_prompt.contains(&needle) {
+            continue;
+        }
+        let clamped = lora.scale.clamp(0.05, 2.0);
+        result.push_str(&format!(" <lora:{stem}:{clamped:.2}>"));
+    }
+
+    result
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -41,11 +81,13 @@ pub async fn generate_sd_image(
 
     let start = Instant::now();
     let size_str = format!("{}x{}", req.width, req.height);
+    let effective_prompt =
+        compose_sd_prompt_with_loras(&req.prompt, &req.loras, &paths.models_dir.join("loras"));
 
     // sd-server supports OpenAI /v1/images/generations as well as /v1/txt2img
     let url = format!("http://127.0.0.1:{port}/v1/images/generations");
     let mut body = json!({
-        "prompt": req.prompt,
+        "prompt": effective_prompt,
         "size": size_str,
         "n": 1,
         "response_format": "b64_json",
@@ -84,7 +126,7 @@ pub async fn generate_sd_image(
         // Fallback to /v1/txt2img endpoint
         let txt2img_url = format!("http://127.0.0.1:{port}/v1/txt2img");
         let fallback_body = json!({
-            "prompt": req.prompt,
+            "prompt": effective_prompt,
             "negative_prompt": req.negative_prompt,
             "width": req.width,
             "height": req.height,
@@ -190,4 +232,44 @@ pub fn attach_data_urls(
             rec
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composes_sd_prompt_with_valid_loras_only() {
+        let base = std::env::temp_dir().join(format!("pare_sd_lora_{}", Uuid::new_v4()));
+        let loras_dir = base.join("loras");
+        fs::create_dir_all(&loras_dir).unwrap();
+
+        let valid = loras_dir.join("pixel_art_sdxl.safetensors");
+        let outside = base.join("outside.safetensors");
+        fs::write(&valid, b"stub").unwrap();
+        fs::write(&outside, b"stub").unwrap();
+
+        let loras = vec![
+            ActiveLoraConfig {
+                path: valid.to_string_lossy().to_string(),
+                scale: 0.8,
+            },
+            ActiveLoraConfig {
+                path: outside.to_string_lossy().to_string(),
+                scale: 0.9,
+            },
+        ];
+
+        let out = compose_sd_prompt_with_loras("cozy cabin", &loras, &loras_dir);
+        assert_eq!(out, "cozy cabin <lora:pixel_art_sdxl:0.80>");
+
+        let already = compose_sd_prompt_with_loras(
+            "cozy cabin <LORA:pixel_art_sdxl:0.5>",
+            &loras,
+            &loras_dir,
+        );
+        assert_eq!(already, "cozy cabin <LORA:pixel_art_sdxl:0.5>");
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  ActiveLoraConfig,
   AppSettings,
   CatalogModel,
   ChatGenParams,
@@ -15,6 +16,7 @@ import type {
   HfSearchResult,
   ImageGenRequest,
   IsolationStatus,
+  LocalLora,
   LocalModel,
   RuntimeStatus,
   SafeEjectReport,
@@ -36,6 +38,10 @@ export const api = {
   listLocalModels: () => invoke<LocalModel[]>("list_local_models_cmd"),
   deleteLocalModel: (modelPath: string, deleteMmproj: boolean, mmprojPath: string | null) =>
     invoke<void>("delete_local_model_cmd", { modelPath, deleteMmproj, mmprojPath }),
+  listLocalLoras: () => invoke<LocalLora[]>("list_local_loras_cmd"),
+  deleteLocalLora: (loraPath: string) =>
+    invoke<void>("delete_local_lora_cmd", { loraPath }),
+  openLorasFolder: () => invoke<void>("open_loras_folder_cmd"),
 
   getHfRecommendations: () => invoke<CatalogModel[]>("get_hf_recommendations_cmd"),
   searchHfModels: (query: string, filterKind: string) =>
@@ -63,8 +69,11 @@ export const api = {
     invoke<boolean>("cancel_hf_download_cmd", { downloadId }),
 
   getRuntimeStatus: () => invoke<RuntimeStatus>("get_runtime_status_cmd"),
-  startLlmModel: (modelPath: string) =>
-    invoke<RuntimeStatus>("start_llm_model_cmd", { modelPath }),
+  startLlmModel: (modelPath: string, loras?: ActiveLoraConfig[]) =>
+    invoke<RuntimeStatus>("start_llm_model_cmd", {
+      modelPath,
+      loras: loras && loras.length > 0 ? loras : null,
+    }),
   startSdModel: (modelPath: string) =>
     invoke<RuntimeStatus>("start_sd_model_cmd", { modelPath }),
   stopRuntime: () => invoke<void>("stop_runtime_cmd"),

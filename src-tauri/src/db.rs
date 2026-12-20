@@ -1,5 +1,6 @@
 use crate::hardware::HardwareConfig;
 use crate::updater::AppSettings;
+use crate::web_search::WebSearchResult;
 use chrono::Utc;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ pub struct ChatMessage {
     pub images: Vec<String>, // data URLs
     pub tokens_per_sec: Option<f64>,
     pub completion_tokens: Option<u32>,
+    #[serde(default)]
+    pub sources: Vec<WebSearchResult>,
     pub created_at: String,
 }
 
@@ -82,6 +85,7 @@ impl Database {
                 images_json TEXT NOT NULL DEFAULT '[]',
                 tokens_per_sec REAL,
                 completion_tokens INTEGER,
+                sources_json TEXT NOT NULL DEFAULT '[]',
                 created_at TEXT NOT NULL
             );
 
@@ -102,6 +106,11 @@ impl Database {
             ",
         )
         .map_err(|e| format!("Failed initializing SQLite schema: {e}"))?;
+
+        let _ = conn.execute(
+            "ALTER TABLE messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -274,7 +283,7 @@ impl Database {
         let guard = self.conn.lock().unwrap();
         let mut stmt = guard
             .prepare(
-                "SELECT id, conversation_id, role, content, reasoning, images_json, tokens_per_sec, completion_tokens, created_at
+                "SELECT id, conversation_id, role, content, reasoning, images_json, tokens_per_sec, completion_tokens, sources_json, created_at
                  FROM messages WHERE conversation_id = ?1 ORDER BY created_at ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -282,6 +291,9 @@ impl Database {
             .query_map(params![conversation_id], |row| {
                 let images_json: String = row.get(5)?;
                 let images: Vec<String> = serde_json::from_str(&images_json).unwrap_or_default();
+                let sources_json: String = row.get(8).unwrap_or_else(|_| "[]".to_string());
+                let sources: Vec<WebSearchResult> =
+                    serde_json::from_str(&sources_json).unwrap_or_default();
                 Ok(ChatMessage {
                     id: row.get(0)?,
                     conversation_id: row.get(1)?,
@@ -291,7 +303,8 @@ impl Database {
                     images,
                     tokens_per_sec: row.get(6)?,
                     completion_tokens: row.get(7)?,
-                    created_at: row.get(8)?,
+                    sources,
+                    created_at: row.get(9)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -312,16 +325,18 @@ impl Database {
         images: &[String],
         tokens_per_sec: Option<f64>,
         completion_tokens: Option<u32>,
+        sources: &[WebSearchResult],
     ) -> Result<ChatMessage, String> {
         let now = Utc::now().to_rfc3339();
         let id = Uuid::new_v4().to_string();
         let images_json = serde_json::to_string(images).unwrap_or_else(|_| "[]".to_string());
+        let sources_json = serde_json::to_string(sources).unwrap_or_else(|_| "[]".to_string());
 
         let guard = self.conn.lock().unwrap();
         guard
             .execute(
-                "INSERT INTO messages (id, conversation_id, role, content, reasoning, images_json, tokens_per_sec, completion_tokens, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO messages (id, conversation_id, role, content, reasoning, images_json, tokens_per_sec, completion_tokens, sources_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     id,
                     conversation_id,
@@ -331,6 +346,7 @@ impl Database {
                     images_json,
                     tokens_per_sec,
                     completion_tokens,
+                    sources_json,
                     now
                 ],
             )
@@ -352,6 +368,7 @@ impl Database {
             images: images.to_vec(),
             tokens_per_sec,
             completion_tokens,
+            sources: sources.to_vec(),
             created_at: now,
         })
     }

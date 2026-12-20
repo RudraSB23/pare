@@ -1,18 +1,15 @@
 import {
   ArrowCounterClockwise,
   ArrowSquareOut,
-  Brain,
   CaretDown,
   CaretRight,
   Check,
   CircleNotch,
   Copy,
-  Cpu,
   FileText,
   Globe,
-  User,
 } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
@@ -46,6 +43,40 @@ function splitAttachedFiles(raw: string): {
   return { files, text: stripped.trim() };
 }
 
+function linkifyCitations(markdown: string, sources: WebSearchResult[]): string {
+  if (!markdown || sources.length === 0) return markdown;
+
+  // Split by fenced code blocks and inline code spans so array indices like arr[1] stay untouched.
+  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((seg) => {
+      if (seg.startsWith("```") || seg.startsWith("`")) {
+        return seg;
+      }
+      return seg.replace(
+        /\[(\d+(?:\s*,\s*\d+)*)\](?!\s*[\[(])/g,
+        (fullMatch, inner: string) => {
+          const nums = inner
+            .split(",")
+            .map((s) => parseInt(s.trim(), 10))
+            .filter((n) => !Number.isNaN(n));
+          if (nums.length === 0) return fullMatch;
+
+          const allValid = nums.every((n) => n >= 1 && n <= sources.length);
+          if (!allValid) return fullMatch;
+
+          return nums
+            .map((n) => {
+              const src = sources[n - 1];
+              return `[\\[${n}\\]](${src.url})`;
+            })
+            .join(" ");
+        }
+      );
+    })
+    .join("");
+}
+
 export function MessageBubble({
   role,
   content,
@@ -71,12 +102,7 @@ export function MessageBubble({
     const parsed = splitAttachedFiles(content);
     return (
       <div className="flex justify-end">
-        <div className="max-w-[76%] rounded-2xl rounded-tr-sm bg-[var(--bg-card)] border border-[var(--border-default)] px-4 py-3 space-y-2.5 shadow-[0_6px_18px_-10px_rgba(0,0,0,0.45)]">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
-            <User size={13} className="text-[var(--accent)]" />
-            <span>You</span>
-          </div>
-
+        <div className="max-w-[74%] rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-default)] px-4 py-2.5 space-y-2">
           {images.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {images.map((src, i) => (
@@ -84,7 +110,7 @@ export function MessageBubble({
                   key={i}
                   src={src}
                   alt="Attached input"
-                  className="max-h-48 rounded-lg border border-[var(--border-default)] object-contain bg-[var(--bg-code)]"
+                  className="max-h-48 rounded-lg border border-[var(--border-default)] object-contain bg-[var(--bg-card)]"
                 />
               ))}
             </div>
@@ -95,9 +121,9 @@ export function MessageBubble({
               {parsed.files.map((f, i) => (
                 <span
                   key={i}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--bg-panel)] border border-[var(--border-default)] text-xs font-mono text-[var(--spruce-text)]"
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-default)] text-xs font-mono text-[var(--text-primary)]"
                 >
-                  <FileText size={13} />
+                  <FileText size={12} className="text-[var(--text-muted)]" />
                   {f.name}
                 </span>
               ))}
@@ -105,7 +131,7 @@ export function MessageBubble({
           )}
 
           {parsed.text && (
-            <div className="text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
+            <div className="text-[14px] text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
               {parsed.text}
             </div>
           )}
@@ -128,143 +154,193 @@ export function MessageBubble({
     }
   }
 
-  return (
-    <div className="flex justify-start">
-      <div className="w-full rounded-2xl bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-5 py-4 space-y-3 group">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="w-5 h-5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] inline-flex items-center justify-center">
-              <Cpu size={12} className="text-[var(--accent)]" />
-            </span>
-            <span className="font-semibold text-[var(--text-primary)]">PARE</span>
-            {isStreaming && (
-              <span className="text-[11px] font-medium text-[var(--ochre-text)] animate-pulse">
-                Writing...
-              </span>
-            )}
-            {tokensPerSec !== null && tokensPerSec !== undefined && tokensPerSec > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-[var(--spruce-soft)] border border-[var(--spruce-border)] text-[var(--spruce-text)] font-mono tabular-nums text-[11px]">
-                {tokensPerSec.toFixed(1)} tok/s
-                {!isStreaming && completionTokens ? ` · ${completionTokens} tok` : ""}
-              </span>
-            )}
-          </div>
+  const linkedMarkdown = useMemo(
+    () => linkifyCitations(cleanContent, sources),
+    [cleanContent, sources]
+  );
 
-          {!isStreaming && cleanContent && (
-            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-              {onRetry && (
-                <button
-                  onClick={onRetry}
-                  title="Regenerate reply"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-[var(--bg-card)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <ArrowCounterClockwise size={13} />
-                  Retry
-                </button>
-              )}
-              <button
-                onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-[var(--bg-card)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                {copied ? (
-                  <>
-                    <Check size={13} className="text-[var(--spruce)]" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy size={13} />
-                    Copy
-                  </>
-                )}
-              </button>
-            </div>
+  return (
+    <article className="w-full py-2 space-y-2.5 group">
+      {/* Quiet Editorial Header */}
+      <div className="flex items-center justify-between gap-2 min-h-[22px]">
+        <div className="flex items-center gap-2.5 text-xs">
+          <span className="font-semibold text-[var(--text-primary)] tracking-tight">
+            PARE
+          </span>
+          {isStreaming && (
+            <span className="text-[11px] text-[var(--status-warn-text)]">
+              Writing...
+            </span>
+          )}
+          {tokensPerSec !== null && tokensPerSec !== undefined && tokensPerSec > 0 && (
+            <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
+              {tokensPerSec.toFixed(1)} tok/s
+              {!isStreaming && completionTokens ? ` · ${completionTokens} tok` : ""}
+            </span>
           )}
         </div>
 
-        {toolStatus && (
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[var(--sky-soft)] border border-[var(--sky-border)] text-xs text-[var(--sky-text)]">
-            <CircleNotch size={13} className="animate-spin shrink-0" />
-            <span className="truncate max-w-[440px]">{toolStatus}</span>
-          </div>
-        )}
-
-        {parsedReasoning && (
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
-            <button
-              onClick={() => setThinkOpen((v) => !v)}
-              className="w-full px-3.5 py-2 flex items-center justify-between text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-            >
-              <span className="inline-flex items-center gap-2">
-                <Brain size={14} className="text-[var(--accent)]" />
-                AI thinking steps
-              </span>
-              {thinkOpen ? <CaretDown size={13} /> : <CaretRight size={13} />}
-            </button>
-            {thinkOpen && (
-              <div className="px-3.5 pb-3 pt-2 text-xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap border-t border-[var(--border-subtle)] max-h-60 overflow-y-auto leading-relaxed">
-                {parsedReasoning}
-              </div>
+        {!isStreaming && cleanContent && (
+          <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+            {onRetry && (
+              <button
+                onClick={onRetry}
+                title="Regenerate reply"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-[var(--bg-subtle)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
+              >
+                <ArrowCounterClockwise size={12} />
+                Retry
+              </button>
             )}
-          </div>
-        )}
-
-        <div className="pare-markdown text-[14.5px] text-[var(--text-primary)]">
-          {cleanContent ? (
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              rehypePlugins={[rehypeHighlight]}
+            <button
+              onClick={handleCopy}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-[var(--bg-subtle)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
             >
-              {cleanContent}
-            </ReactMarkdown>
-          ) : isStreaming && !toolStatus ? (
-            <div className="space-y-2 py-1">
-              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
-                <span>Generating reply...</span>
-              </div>
-              <div className="h-1 w-48 rounded-full bg-[var(--bg-control)] overflow-hidden">
-                <div className="h-full bg-[var(--accent)] rounded-full pare-progress-indeterminate" />
-              </div>
-            </div>
-          ) : null}
-        </div>
-
-        {sources.length > 0 && (
-          <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
-              <Globe size={13} className="text-[var(--sky)]" />
-              Web sources checked
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {sources.map((src, idx) => {
-                let host = src.url;
-                try {
-                  host = new URL(src.url).hostname.replace(/^www\./, "");
-                } catch {
-                  // keep raw url
-                }
-                return (
-                  <a
-                    key={idx}
-                    href={src.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={src.snippet || src.url}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-control)] border border-[var(--border-default)] text-xs text-[var(--text-primary)] max-w-[260px] transition-colors"
-                  >
-                    <span className="text-[var(--sky-text)] font-mono tabular-nums text-[11px]">
-                      [{idx + 1}]
-                    </span>
-                    <span className="truncate">{src.title || host}</span>
-                    <ArrowSquareOut size={11} className="text-[var(--text-muted)] shrink-0" />
-                  </a>
-                );
-              })}
-            </div>
+              {copied ? (
+                <>
+                  <Check size={12} className="text-[var(--status-ok)]" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy size={12} />
+                  Copy
+                </>
+              )}
+            </button>
           </div>
         )}
       </div>
-    </div>
+
+      {/* Live Web Tool Activity (Scoped Timeline Blue) */}
+      {toolStatus && (
+        <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[var(--bg-panel)] border border-[var(--border-default)] text-xs text-[var(--text-secondary)]">
+          <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ backgroundColor: "var(--timeline-web)" }}
+          />
+          <CircleNotch size={12} className="animate-spin shrink-0 text-[var(--text-muted)]" />
+          <span className="truncate max-w-[440px]">{toolStatus}</span>
+        </div>
+      )}
+
+      {/* Subtle Collapsible Thinking Disclosure */}
+      {parsedReasoning && (
+        <div className="border-y border-[var(--border-soft)] py-1.5">
+          <button
+            onClick={() => setThinkOpen((v) => !v)}
+            className="w-full py-1 flex items-center justify-between text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors duration-150"
+          >
+            <span className="inline-flex items-center gap-2">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: "var(--timeline-thinking)" }}
+              />
+              <span>Thinking trace</span>
+            </span>
+            {thinkOpen ? (
+              <CaretDown size={12} className="text-[var(--text-muted)]" />
+            ) : (
+              <CaretRight size={12} className="text-[var(--text-muted)]" />
+            )}
+          </button>
+          {thinkOpen && (
+            <div className="mt-1.5 mb-1 pl-4 border-l border-[var(--border-default)] text-xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap max-h-60 overflow-y-auto leading-relaxed">
+              {parsedReasoning}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Editorial Assistant Prose */}
+      <div className="pare-markdown text-[14px] text-[var(--text-primary)]">
+        {cleanContent ? (
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            rehypePlugins={[rehypeHighlight]}
+            components={{
+              a: ({ href, children, ...props }) => {
+                const text =
+                  typeof children === "string"
+                    ? children
+                    : Array.isArray(children)
+                    ? children.join("")
+                    : "";
+                const citeMatch = /^\[(\d+)\]$/.exec(text.trim());
+                if (citeMatch) {
+                  const idx = parseInt(citeMatch[1], 10) - 1;
+                  const src = sources[idx];
+                  return (
+                    <a
+                      {...props}
+                      href={href}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={src ? `${src.title}: ${src.url}` : href}
+                      className="inline-flex items-center px-1 py-0.5 mx-0.5 rounded bg-[var(--bg-subtle)] hover:bg-[var(--accent-soft)] text-[var(--accent-text)] font-mono text-[11px] leading-none no-underline hover:underline align-baseline transition-colors duration-150"
+                    >
+                      {children}
+                    </a>
+                  );
+                }
+                return (
+                  <a {...props} href={href} target="_blank" rel="noreferrer">
+                    {children}
+                  </a>
+                );
+              },
+            }}
+          >
+            {linkedMarkdown}
+          </ReactMarkdown>
+        ) : isStreaming && !toolStatus ? (
+          <div className="space-y-2 py-1">
+            <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
+              <span>Generating reply...</span>
+            </div>
+            <div className="h-[2px] w-40 rounded-full bg-[var(--bg-strong)] overflow-hidden">
+              <div className="h-full bg-[var(--accent)] rounded-full pare-progress-indeterminate" />
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Grounded Web Sources */}
+      {sources.length > 0 && (
+        <div className="pt-2.5 border-t border-[var(--border-soft)] space-y-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+            <Globe size={12} />
+            Sources checked
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {sources.map((src, idx) => {
+              let host = src.url;
+              try {
+                host = new URL(src.url).hostname.replace(/^www\./, "");
+              } catch {
+                // keep raw url
+              }
+              return (
+                <a
+                  key={idx}
+                  href={src.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={src.snippet || src.url}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] border border-[var(--border-default)] text-xs text-[var(--text-primary)] max-w-[260px] transition-colors duration-150"
+                >
+                  <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
+                    [{idx + 1}]
+                  </span>
+                  <span className="truncate">{src.title || host}</span>
+                  <ArrowSquareOut size={11} className="text-[var(--text-muted)] shrink-0" />
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </article>
   );
 }

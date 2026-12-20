@@ -12,9 +12,12 @@ use crate::hf::{
     search_hf_models, CatalogModel, DownloadEvent, DownloadManager, HfRepoFile, HfSearchResult,
 };
 use crate::image_gen::{attach_data_urls, generate_sd_image, ImageGenRequest};
-use crate::models::{delete_local_model_files, scan_local_models, LocalModel, ModelKind};
+use crate::models::{
+    delete_local_lora_file, delete_local_model_files, scan_local_loras, scan_local_models,
+    LocalLora, LocalModel, ModelKind,
+};
 use crate::portable::{get_isolation_status, wipe_ephemeral_caches, IsolationStatus, PortablePaths};
-use crate::runtime::{EngineKind, RuntimeManager, RuntimeStatus};
+use crate::runtime::{ActiveLoraConfig, EngineKind, RuntimeManager, RuntimeStatus};
 use crate::setup::{
     check_setup_status, run_full_setup, SetupManager, SetupOptions, SetupProgressEvent, SetupStatus,
 };
@@ -190,6 +193,43 @@ pub async fn delete_local_model_cmd(
 }
 
 #[tauri::command]
+pub async fn list_local_loras_cmd(state: State<'_, AppState>) -> Result<Vec<LocalLora>, String> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || scan_local_loras(&paths))
+        .await
+        .map_err(|e| format!("LoRA scan join error: {e}"))
+}
+
+#[tauri::command]
+pub async fn delete_local_lora_cmd(
+    state: State<'_, AppState>,
+    lora_path: String,
+) -> Result<(), String> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || delete_local_lora_file(&paths, &lora_path))
+        .await
+        .map_err(|e| format!("Delete LoRA task error: {e}"))?
+}
+
+#[tauri::command]
+pub fn open_loras_folder_cmd(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = state.paths.models_dir.join("loras");
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed creating loras folder: {e}"))?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed opening loras folder: {e}"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn get_hf_recommendations_cmd(
     state: State<'_, AppState>,
 ) -> Result<Vec<CatalogModel>, String> {
@@ -267,6 +307,7 @@ pub async fn get_runtime_status_cmd(state: State<'_, AppState>) -> Result<Runtim
 pub async fn start_llm_model_cmd(
     state: State<'_, AppState>,
     model_path: String,
+    loras: Option<Vec<ActiveLoraConfig>>,
 ) -> Result<RuntimeStatus, String> {
     let snap = current_hardware_snapshot_async(&state, true).await?;
     let paths = state.paths.clone();
@@ -279,9 +320,10 @@ pub async fn start_llm_model_cmd(
         .into_iter()
         .find(|m| m.path == model_path && m.kind != ModelKind::Image)
         .ok_or_else(|| "Selected LLM model not found on pendrive".to_string())?;
+    let active_loras = loras.unwrap_or_default();
     state
         .runtime
-        .start_llm(&state.paths, &model, &snap.effective, &snap.config)
+        .start_llm(&state.paths, &model, &snap.effective, &snap.config, &active_loras)
         .await
 }
 

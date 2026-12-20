@@ -2,7 +2,7 @@ use crate::fit_engine::{assess_llm_fit, assess_sd_fit, FitAssessment};
 use crate::gguf::{infer_quant_from_filename, parse_gguf_header, GgufMetadata};
 use crate::hardware::{EffectiveHardware, HardwareConfig};
 use crate::portable::PortablePaths;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,16 @@ pub struct LocalModel {
     pub gguf: Option<GgufMetadata>,
     pub quant: String,
     pub fit: FitAssessment,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalLora {
+    pub id: String,
+    pub name: String,
+    pub filename: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub architecture: Option<String>,
 }
 
 fn find_matching_mmproj(
@@ -112,8 +122,12 @@ pub fn scan_local_models(
                 .unwrap_or("")
                 .to_string();
             let lower = filename.to_lowercase();
-            // Skip mmproj or mtp sidecar files
-            if lower.contains("mmproj") || lower.contains("mtp") {
+            // Skip mmproj, mtp, or lora sidecar files
+            if lower.contains("mmproj")
+                || lower.contains("mtp")
+                || lower.contains("lora")
+                || lower.contains("adapter")
+            {
                 continue;
             }
 
@@ -268,6 +282,94 @@ pub fn delete_local_model_files(
     Ok(())
 }
 
+fn infer_image_lora_base(stem: &str) -> Option<String> {
+    let lower = stem.to_lowercase();
+    if lower.contains("flux") {
+        Some("Flux".to_string())
+    } else if lower.contains("sd3") {
+        Some("SD3".to_string())
+    } else if lower.contains("illustrious") {
+        Some("Illustrious / SDXL".to_string())
+    } else if lower.contains("pony") {
+        Some("Pony / SDXL".to_string())
+    } else if lower.contains("sdxl") || lower.contains("_xl") || lower.contains("-xl") {
+        Some("SDXL".to_string())
+    } else if lower.contains("sd15") || lower.contains("sd1.5") || lower.contains("sd_1_5") {
+        Some("SD 1.5".to_string())
+    } else {
+        None
+    }
+}
+
+pub fn scan_local_loras(paths: &PortablePaths) -> Vec<LocalLora> {
+    let mut results = Vec::new();
+    let lora_dir = paths.models_dir.join("loras");
+    let Ok(entries) = fs::read_dir(&lora_dir) else {
+        return results;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+        let is_gguf = ext.eq_ignore_ascii_case("gguf");
+        let is_image_lora = ext.eq_ignore_ascii_case("safetensors")
+            || ext.eq_ignore_ascii_case("ckpt")
+            || ext.eq_ignore_ascii_case("pt");
+        if !is_image_lora && !is_gguf {
+            continue;
+        }
+        let filename = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(&filename);
+        let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        let (name, architecture) = if is_gguf {
+            let gguf = parse_gguf_header(&p).ok();
+            let name = gguf
+                .as_ref()
+                .and_then(|g| g.name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| stem.to_string());
+            let arch = gguf.map(|g| g.architecture);
+            (name, arch)
+        } else {
+            let clean = stem.replace('_', " ").replace('-', " ");
+            let name = if clean.trim().is_empty() {
+                stem.to_string()
+            } else {
+                clean
+            };
+            (name, infer_image_lora_base(stem))
+        };
+        results.push(LocalLora {
+            id: p.to_string_lossy().to_string(),
+            name,
+            filename,
+            path: p.to_string_lossy().to_string(),
+            size_bytes,
+            architecture,
+        });
+    }
+    results.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    results
+}
+
+pub fn delete_local_lora_file(paths: &PortablePaths, lora_path: &str) -> Result<(), String> {
+    let target = PathBuf::from(lora_path);
+    let canon_models = fs::canonicalize(&paths.models_dir).unwrap_or(paths.models_dir.clone());
+    let canon_target = fs::canonicalize(&target)
+        .map_err(|e| format!("LoRA file not found: {e}"))?;
+    if !canon_target.starts_with(&canon_models) {
+        return Err("Refusing to delete LoRA outside models directory".to_string());
+    }
+    fs::remove_file(&canon_target).map_err(|e| format!("Failed to delete LoRA: {e}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,7 +379,12 @@ mod tests {
     fn scans_workspace_models_and_detects_hardware() {
         let root = PathBuf::from("D:/PROJECTS/pare");
         let paths = PortablePaths::from_root(root);
-        if !paths.runtimes_dir.is_dir() {
+        if !paths
+            .runtimes_dir
+            .join("llama-cuda")
+            .join("llama-server.exe")
+            .is_file()
+        {
             return;
         }
         let det = detect_hardware(&paths, None);
@@ -332,6 +439,27 @@ mod tests {
             .expect("image model found inside .pare/models/image");
         assert_eq!(img.kind, ModelKind::Image);
         assert!(PathBuf::from(&img.path).starts_with(&paths.pare_dir));
+
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn scans_local_loras_inside_pare_dir() {
+        let temp_root = std::env::temp_dir().join(format!("pare_loras_{}", uuid::Uuid::new_v4()));
+        let paths = PortablePaths::from_root(temp_root.clone());
+        paths.ensure_dirs().expect("dirs");
+
+        let lora_file = paths.models_dir.join("loras").join("pixel_art_sdxl_lora.safetensors");
+        fs::write(&lora_file, b"stub").unwrap();
+
+        let loras = scan_local_loras(&paths);
+        assert_eq!(loras.len(), 1);
+        assert_eq!(loras[0].filename, "pixel_art_sdxl_lora.safetensors");
+        assert_eq!(loras[0].architecture, Some("SDXL".to_string()));
+        assert!(PathBuf::from(&loras[0].path).starts_with(&paths.pare_dir));
+
+        delete_local_lora_file(&paths, &loras[0].path).expect("delete lora");
+        assert!(!lora_file.exists());
 
         let _ = fs::remove_dir_all(&temp_root);
     }
