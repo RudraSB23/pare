@@ -6,6 +6,7 @@ import {
   MagnifyingGlass,
   Play,
   Trash,
+  UploadSimple,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
@@ -55,6 +56,8 @@ export function ModelsView() {
   const startDownload = usePareStore((s) => s.startDownload);
   const cancelDownload = usePareStore((s) => s.cancelDownload);
   const dismissDownload = usePareStore((s) => s.dismissDownload);
+  const importingFiles = usePareStore((s) => s.importingFiles);
+  const importLocalFiles = usePareStore((s) => s.importLocalFiles);
   const refreshModelsAndCatalog = usePareStore((s) => s.refreshModelsAndCatalog);
   const setTab = usePareStore((s) => s.setTab);
 
@@ -210,6 +213,39 @@ export function ModelsView() {
         </div>
       )}
 
+      {/* Local File Import Strip */}
+      {importingFiles && (
+        <div className="shrink-0 px-6 py-2.5 bg-[var(--bg-panel)] border-b border-[var(--border-default)]">
+          <div className="max-w-5xl mx-auto space-y-1.5 text-xs">
+            <div className="flex items-center justify-between gap-4">
+              <span className="font-mono text-[var(--text-primary)] truncate">
+                Importing {importingFiles.filename} ({importingFiles.fileIndex} /{" "}
+                {importingFiles.totalFiles})
+              </span>
+              <span className="font-mono tabular-nums text-[11px] text-[var(--text-secondary)] shrink-0">
+                {formatBytes(importingFiles.copiedBytes)} /{" "}
+                {formatBytes(importingFiles.totalBytes)}
+              </span>
+            </div>
+            <div className="h-[3px] rounded-full bg-[var(--bg-strong)] overflow-hidden">
+              <div
+                className="h-full bg-[var(--accent)] transition-all duration-150"
+                style={{
+                  width: `${
+                    importingFiles.totalBytes > 0
+                      ? Math.min(
+                          100,
+                          (importingFiles.copiedBytes / importingFiles.totalBytes) * 100
+                        )
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Active Downloads Strip (in-progress, cancelled, or error only) */}
       {activeDownloads.length > 0 && (
         <div className="shrink-0 px-6 py-3 bg-[var(--bg-panel)] border-b border-[var(--border-default)] space-y-2 max-h-40 overflow-y-auto">
@@ -305,25 +341,45 @@ export function ModelsView() {
                     No models on this drive yet
                   </div>
                   <p className="text-xs text-[var(--text-secondary)]">
-                    Browse hardware-matched models from Hugging Face to download directly into .pare/models/.
+                    Browse hardware-matched models from Hugging Face or upload local files directly into .pare/models/.
                   </p>
-                  <button
-                    onClick={() => setSubTab("discover")}
-                    className="h-9 px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-medium cursor-pointer transition-colors duration-150"
-                  >
-                    Browse Hugging Face catalog
-                  </button>
+                  <div className="flex items-center justify-center gap-2 flex-wrap">
+                    <button
+                      onClick={() => void importLocalFiles("model")}
+                      disabled={Boolean(importingFiles)}
+                      className="h-9 px-4 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] border border-[var(--border-default)] text-[var(--text-primary)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors duration-150"
+                    >
+                      <UploadSimple size={14} />
+                      Upload model
+                    </button>
+                    <button
+                      onClick={() => setSubTab("discover")}
+                      className="h-9 px-4 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-medium cursor-pointer transition-colors duration-150"
+                    >
+                      Browse Hugging Face catalog
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="flex items-baseline justify-between gap-4">
-                  <h1 className="text-[22px] font-normal tracking-[-0.015em] text-[var(--text-primary)]">
-                    Local USB models
-                  </h1>
-                  <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
-                    {localModels.length} stored in .pare/models/
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-baseline gap-3">
+                    <h1 className="text-[22px] font-normal tracking-[-0.015em] text-[var(--text-primary)]">
+                      Local USB models
+                    </h1>
+                    <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+                      {localModels.length} stored in .pare/models/
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => void importLocalFiles("model")}
+                    disabled={Boolean(importingFiles)}
+                    className="h-8 px-3 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] border border-[var(--border-default)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors duration-150"
+                  >
+                    <UploadSimple size={13} />
+                    Upload model
+                  </button>
                 </div>
 
                 <div className="bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl divide-y divide-[var(--border-soft)] overflow-hidden">
@@ -430,6 +486,14 @@ export function ModelsView() {
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <button
+                    onClick={() => void importLocalFiles("lora")}
+                    disabled={Boolean(importingFiles)}
+                    className="h-8 px-3 rounded-lg bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] border border-[var(--border-default)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors duration-150"
+                  >
+                    <UploadSimple size={13} />
+                    Upload LoRA
+                  </button>
                   <button
                     onClick={() => {
                       void api.openLorasFolder();
@@ -589,8 +653,10 @@ export function ModelsView() {
                   <p className="text-xs text-[var(--text-secondary)]">
                     Showing fit estimates for{" "}
                     <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                      {eff?.active_backend === "cuda"
-                        ? `${formatMb(eff.vram_total_mb)} GPU (${eff.gpu_name ?? "NVIDIA"})`
+                      {eff?.active_backend !== "cpu" && eff
+                        ? `${formatMb(eff.vram_total_mb)} GPU (${eff.gpu_name ?? "GPU"} · ${
+                            eff.active_backend === "cuda" ? "CUDA" : "Vulkan"
+                          })`
                         : `CPU (${eff?.cpu_threads ?? 4} cores)`}{" "}
                       · {formatMb(eff?.ram_available_mb ?? 0)} Free RAM
                     </span>

@@ -53,6 +53,8 @@ pub struct AppSettings {
     pub default_reasoning_effort: String,
     #[serde(default = "default_true")]
     pub clear_cache_on_exit: bool,
+    #[serde(default = "default_true")]
+    pub auto_benchmark_drive: bool,
     #[serde(default)]
     pub skipped_version: Option<String>,
 }
@@ -67,6 +69,7 @@ impl Default for AppSettings {
             default_web_search: true,
             default_reasoning_effort: "low".to_string(),
             clear_cache_on_exit: true,
+            auto_benchmark_drive: true,
             skipped_version: None,
         }
     }

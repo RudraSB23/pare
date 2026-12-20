@@ -6,6 +6,7 @@ import {
   HardDrive,
   ImageSquare,
   Lightning,
+  Trash,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
@@ -22,11 +23,18 @@ export function SetupWizardModal() {
   const hardware = usePareStore((s) => s.hardware);
   const recommendations = usePareStore((s) => s.recommendations);
   const refreshAfterSetup = usePareStore((s) => s.refreshAfterSetup);
+  const refreshEnginesAndHardware = usePareStore((s) => s.refreshEnginesAndHardware);
+  const refreshingEngines = usePareStore((s) => s.refreshingEngines);
+  const deleteEngine = usePareStore((s) => s.deleteEngine);
 
   const [installCpu, setInstallCpu] = useState(true);
-  const [installCuda, setInstallCuda] = useState(true);
-  const [installSd, setInstallSd] = useState(false);
+  const [installVulkan, setInstallVulkan] = useState(true);
+  const [installCuda, setInstallCuda] = useState(false);
+  const [installSdVulkan, setInstallSdVulkan] = useState(false);
+  const [installSdCuda, setInstallSdCuda] = useState(false);
   const [selectedModelId, setSelectedModelId] = useState<string>("none");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [phase, setPhase] = useState<"config" | "running" | "done">("config");
   const [stageInfo, setStageInfo] = useState<{
@@ -46,8 +54,10 @@ export function SetupWizardModal() {
   const [setupError, setSetupError] = useState<string | null>(null);
   const [summary, setSummary] = useState<{
     cpu: boolean;
+    vulkan: boolean;
     cuda: boolean;
-    sd: boolean;
+    sdVulkan: boolean;
+    sdCuda: boolean;
     model: boolean;
   } | null>(null);
 
@@ -58,10 +68,20 @@ export function SetupWizardModal() {
   }, [recommendations]);
 
   useEffect(() => {
+    if (!open) return;
+    void refreshEnginesAndHardware();
+    setConfirmDeleteId(null);
+    setDeletingId(null);
+  }, [open, refreshEnginesAndHardware]);
+
+  useEffect(() => {
     if (!open || !setupStatus) return;
     setInstallCpu(!setupStatus.has_llama_cpu);
-    setInstallCuda(setupStatus.has_nvidia_gpu && !setupStatus.has_llama_cuda);
-    setInstallSd(false);
+    setInstallVulkan(!setupStatus.has_llama_vulkan);
+    // CUDA packs (~1.1 GB each) are always optional; clearly badged for NVIDIA GPUs.
+    setInstallCuda(false);
+    setInstallSdVulkan(false);
+    setInstallSdCuda(false);
     setSetupError(null);
     if (setupStatus.local_model_count === 0 && starterChoices.length > 0) {
       const compact =
@@ -72,9 +92,78 @@ export function SetupWizardModal() {
       setSelectedModelId("none");
     }
     setPhase("config");
-  }, [open, setupStatus, starterChoices]);
+  }, [open, setupStatus?.needs_setup, starterChoices]);
 
   if (!open || !setupStatus) return null;
+
+  const handleDeleteEngine = async (engineId: string) => {
+    setDeletingId(engineId);
+    try {
+      await deleteEngine(engineId);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const renderEngineRowControls = (
+    engineId: string,
+    installed: boolean,
+    bytes: number,
+    badgeText: string,
+    badgeClass: string
+  ) => (
+    <div className="shrink-0 flex items-center gap-2">
+      {installed && bytes > 0 && (
+        <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+          {formatBytes(bytes)}
+        </span>
+      )}
+      <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${badgeClass}`}>
+        {badgeText}
+      </span>
+      {installed &&
+        (confirmDeleteId === engineId ? (
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                void handleDeleteEngine(engineId);
+              }}
+              disabled={deletingId === engineId}
+              className="h-6 px-2 rounded bg-[var(--status-err-soft)] border border-[var(--status-err-border)] text-[11px] font-medium text-[var(--status-err-text)] cursor-pointer disabled:opacity-50"
+            >
+              {deletingId === engineId ? "..." : "Delete"}
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                setConfirmDeleteId(null);
+              }}
+              className="h-6 px-1.5 rounded text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              setConfirmDeleteId(engineId);
+            }}
+            disabled={deletingId !== null}
+            title="Remove this engine from your drive"
+            className="h-6 px-1.5 rounded hover:bg-[var(--status-err-soft)] text-[11px] text-[var(--text-muted)] hover:text-[var(--status-err-text)] inline-flex items-center gap-1 cursor-pointer transition-colors duration-150"
+          >
+            <Trash size={12} />
+            Remove
+          </button>
+        ))}
+    </div>
+  );
 
   const chosenModel =
     selectedModelId !== "none"
@@ -84,7 +173,14 @@ export function SetupWizardModal() {
       : null;
 
   const handleStart = async () => {
-    if (!installCpu && !installCuda && !installSd && !chosenModel) {
+    if (
+      !installCpu &&
+      !installVulkan &&
+      !installCuda &&
+      !installSdVulkan &&
+      !installSdCuda &&
+      !chosenModel
+    ) {
       setSetupError("Pick at least one engine or starter model to install.");
       return;
     }
@@ -96,8 +192,10 @@ export function SetupWizardModal() {
       await api.runFullSetup(
         {
           install_llama_cpu: installCpu,
+          install_llama_vulkan: installVulkan,
           install_llama_cuda: installCuda,
-          install_sd_cuda: installSd,
+          install_sd_vulkan: installSdVulkan,
+          install_sd_cuda: installSdCuda,
           starter_model: chosenModel
             ? {
                 repo_id: chosenModel.repo_id,
@@ -138,8 +236,10 @@ export function SetupWizardModal() {
           } else if (ev.event === "Completed") {
             setSummary({
               cpu: ev.data.installed_cpu,
+              vulkan: ev.data.installed_vulkan,
               cuda: ev.data.installed_cuda,
-              sd: ev.data.installed_sd,
+              sdVulkan: ev.data.installed_sd_vulkan,
+              sdCuda: ev.data.installed_sd,
               model: ev.data.installed_model,
             });
             setPhase("done");
@@ -183,9 +283,9 @@ export function SetupWizardModal() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="setup-wizard-title"
-        className="w-full max-w-xl bg-[var(--bg-card)] border border-[var(--border-strong)] rounded-xl overflow-hidden"
+        className="w-full max-w-xl max-h-[88vh] bg-[var(--bg-card)] border border-[var(--border-strong)] rounded-xl flex flex-col overflow-hidden"
       >
-        <div className="px-5 py-3.5 border-b border-[var(--border-default)] bg-[var(--bg-panel)] flex items-center justify-between">
+        <div className="shrink-0 px-5 py-3.5 border-b border-[var(--border-default)] bg-[var(--bg-panel)] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <HardDrive size={16} className="text-[var(--accent)]" weight="duotone" />
             <div>
@@ -215,7 +315,7 @@ export function SetupWizardModal() {
           )}
         </div>
 
-        <div className="p-5 space-y-4 text-xs">
+        <div className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
           {setupError && (
             <div
               role="alert"
@@ -242,7 +342,7 @@ export function SetupWizardModal() {
                 <span className="text-[var(--text-muted)]">
                   GPU:{" "}
                   <span className="text-[var(--text-primary)] font-medium">
-                    {setupStatus.gpu_name ?? "No NVIDIA GPU detected"}
+                    {setupStatus.gpu_name ?? "No dedicated GPU detected"}
                   </span>
                 </span>
                 {hardware && (
@@ -257,12 +357,20 @@ export function SetupWizardModal() {
 
               {/* Engine Checkboxes */}
               <div className="space-y-2">
-                <div className="text-xs font-medium text-[var(--text-secondary)]">
-                  1. Choose AI engines to install
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-medium text-[var(--text-secondary)]">
+                    1. Choose AI engines to install
+                  </div>
+                  {refreshingEngines && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      <CircleNotch size={11} className="animate-spin text-[var(--accent)]" />
+                      Checking installed engines...
+                    </span>
+                  )}
                 </div>
 
                 <div className="rounded-lg border border-[var(--border-default)] divide-y divide-[var(--border-soft)] overflow-hidden">
-                  <label className="flex items-start justify-between gap-3 p-3.5 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
+                  <label className="flex flex-wrap items-start justify-between gap-3 p-3 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
                     <div className="flex items-start gap-3">
                       <input
                         type="checkbox"
@@ -276,22 +384,51 @@ export function SetupWizardModal() {
                           Standard CPU Engine (works on any PC)
                         </div>
                         <div className="text-[11px] text-[var(--text-secondary)]">
-                          Fallback engine (~40 MB). Lets your USB stick run even on laptops without an NVIDIA GPU.
+                          Lightweight fallback (~45 MB). Runs on PCs without a compatible GPU.
                         </div>
                       </div>
                     </div>
-                    <span
-                      className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                        setupStatus.has_llama_cpu
-                          ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
-                          : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      {setupStatus.has_llama_cpu ? "Installed" : "Recommended"}
-                    </span>
+                    {renderEngineRowControls(
+                      "llama-cpu",
+                      setupStatus.has_llama_cpu,
+                      setupStatus.llama_cpu_bytes,
+                      setupStatus.has_llama_cpu ? "Installed" : "Recommended",
+                      setupStatus.has_llama_cpu
+                        ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                    )}
                   </label>
 
-                  <label className="flex items-start justify-between gap-3 p-3.5 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
+                  <label className="flex flex-wrap items-start justify-between gap-3 p-3 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={installVulkan}
+                        onChange={(e) => setInstallVulkan(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
+                      />
+                      <div className="space-y-0.5">
+                        <div className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                          <Lightning size={13} className="text-[var(--accent)]" />
+                          Universal GPU Engine (Vulkan · NVIDIA, AMD & Intel)
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          Compact GPU engine (~50 MB). Accelerates Chat & Vision on almost any Windows graphics card.
+                        </div>
+                      </div>
+                    </div>
+                    {renderEngineRowControls(
+                      "llama-vulkan",
+                      setupStatus.has_llama_vulkan,
+                      setupStatus.llama_vulkan_bytes,
+                      setupStatus.has_llama_vulkan ? "Installed" : "Recommended",
+                      setupStatus.has_llama_vulkan
+                        ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
+                        : "bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                    )}
+                  </label>
+
+                  <label className="flex flex-wrap items-start justify-between gap-3 p-3 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
                     <div className="flex items-start gap-3">
                       <input
                         type="checkbox"
@@ -301,56 +438,93 @@ export function SetupWizardModal() {
                       />
                       <div className="space-y-0.5">
                         <div className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
-                          <Lightning size={13} className="text-[var(--accent)]" />
-                          NVIDIA GPU Engine + CUDA Libraries
+                          <Lightning size={13} className="text-[var(--status-warn)]" />
+                          NVIDIA CUDA Engine + Libraries (Chat & Vision)
                         </div>
                         <div className="text-[11px] text-[var(--text-secondary)]">
-                          Makes AI 5 to 10x faster on NVIDIA GPUs (~550 MB) with portable CUDA DLLs.
+                          Optional download (~1.1 GB). Recommended for NVIDIA GPUs for 15 to 35% faster chat and vision than Vulkan.
                         </div>
                       </div>
                     </div>
-                    <span
-                      className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                        setupStatus.has_llama_cuda || setupStatus.has_nvidia_gpu
-                          ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
-                          : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      {setupStatus.has_llama_cuda
+                    {renderEngineRowControls(
+                      "llama-cuda",
+                      setupStatus.has_llama_cuda,
+                      setupStatus.llama_cuda_bytes,
+                      setupStatus.has_llama_cuda
                         ? "Installed"
                         : setupStatus.has_nvidia_gpu
-                        ? "GPU detected"
-                        : "Optional"}
-                    </span>
+                        ? "Recommended for NVIDIA"
+                        : "Optional · NVIDIA",
+                      setupStatus.has_llama_cuda
+                        ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
+                        : setupStatus.has_nvidia_gpu
+                        ? "bg-[var(--status-warn-soft)] text-[var(--status-warn-text)]"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                    )}
                   </label>
 
-                  <label className="flex items-start justify-between gap-3 p-3.5 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
+                  <label className="flex flex-wrap items-start justify-between gap-3 p-3 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
                     <div className="flex items-start gap-3">
                       <input
                         type="checkbox"
-                        checked={installSd}
-                        onChange={(e) => setInstallSd(e.target.checked)}
+                        checked={installSdVulkan}
+                        onChange={(e) => setInstallSdVulkan(e.target.checked)}
                         className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
                       />
                       <div className="space-y-0.5">
                         <div className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
                           <ImageSquare size={13} className="text-[var(--text-muted)]" />
-                          Image Creator Engine (Stable Diffusion)
+                          Image Creator Engine (Vulkan · Any GPU)
                         </div>
                         <div className="text-[11px] text-[var(--text-secondary)]">
-                          Optional offline AI image generator for NVIDIA GPUs.
+                          Optional offline Stable Diffusion (~50 MB). Works on NVIDIA, AMD, and Intel GPUs.
                         </div>
                       </div>
                     </div>
-                    <span
-                      className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                        setupStatus.has_sd_cuda
-                          ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
-                          : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      {setupStatus.has_sd_cuda ? "Installed" : "Optional"}
-                    </span>
+                    {renderEngineRowControls(
+                      "sd-vulkan",
+                      setupStatus.has_sd_vulkan,
+                      setupStatus.sd_vulkan_bytes,
+                      setupStatus.has_sd_vulkan ? "Installed" : "Optional",
+                      setupStatus.has_sd_vulkan
+                        ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                    )}
+                  </label>
+
+                  <label className="flex flex-wrap items-start justify-between gap-3 p-3 bg-[var(--bg-card)] hover:bg-[var(--bg-panel)] cursor-pointer transition-colors duration-150">
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={installSdCuda}
+                        onChange={(e) => setInstallSdCuda(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[var(--accent)]"
+                      />
+                      <div className="space-y-0.5">
+                        <div className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                          <ImageSquare size={13} className="text-[var(--status-warn)]" />
+                          Image Creator CUDA Pack (NVIDIA)
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          Optional download (~1.1 GB). Recommended for NVIDIA GPUs for faster Stable Diffusion rendering and LoRA stability.
+                        </div>
+                      </div>
+                    </div>
+                    {renderEngineRowControls(
+                      "sd-cuda",
+                      setupStatus.has_sd_cuda,
+                      setupStatus.sd_cuda_bytes,
+                      setupStatus.has_sd_cuda
+                        ? "Installed"
+                        : setupStatus.has_nvidia_gpu
+                        ? "Recommended for NVIDIA"
+                        : "Optional · NVIDIA",
+                      setupStatus.has_sd_cuda
+                        ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-text)]"
+                        : setupStatus.has_nvidia_gpu
+                        ? "bg-[var(--status-warn-soft)] text-[var(--status-warn-text)]"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                    )}
                   </label>
                 </div>
               </div>
@@ -494,16 +668,28 @@ export function SetupWizardModal() {
                     <span>Standard CPU Engine ready</span>
                   </div>
                 )}
+                {summary.vulkan && (
+                  <div className="flex items-center gap-2 text-[var(--status-ok-text)]">
+                    <CheckCircle size={14} weight="fill" />
+                    <span>Universal GPU Engine (Vulkan) ready</span>
+                  </div>
+                )}
                 {summary.cuda && (
                   <div className="flex items-center gap-2 text-[var(--status-ok-text)]">
                     <CheckCircle size={14} weight="fill" />
-                    <span>NVIDIA GPU Engine ready</span>
+                    <span>NVIDIA CUDA Engine ready</span>
                   </div>
                 )}
-                {summary.sd && (
+                {summary.sdVulkan && (
                   <div className="flex items-center gap-2 text-[var(--status-ok-text)]">
                     <CheckCircle size={14} weight="fill" />
-                    <span>Image Creator Engine ready</span>
+                    <span>Image Creator Engine (Vulkan) ready</span>
+                  </div>
+                )}
+                {summary.sdCuda && (
+                  <div className="flex items-center gap-2 text-[var(--status-ok-text)]">
+                    <CheckCircle size={14} weight="fill" />
+                    <span>Image Creator CUDA Pack ready</span>
                   </div>
                 )}
                 {summary.model && (

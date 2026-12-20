@@ -3,6 +3,7 @@ import {
   Cpu,
   GearSix,
   ImageSquare,
+  Monitor,
   Moon,
   Package,
   Sun,
@@ -103,17 +104,27 @@ export function NavRail() {
           onClick={toggleTheme}
           title={
             theme === "light"
-              ? "Switch to dark theme"
-              : "Switch to light theme"
+              ? "Theme: Light (click for Dark)"
+              : theme === "dark"
+              ? "Theme: Dark (click for System)"
+              : "Theme: System (click for Light)"
           }
           aria-label={
             theme === "light"
-              ? "Switch to dark theme"
-              : "Switch to light theme"
+              ? "Theme: Light, switch to Dark"
+              : theme === "dark"
+              ? "Theme: Dark, switch to System"
+              : "Theme: System, switch to Light"
           }
           className="w-9 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] border border-transparent hover:border-[var(--border-default)] cursor-pointer transition-colors duration-150"
         >
-          {theme === "light" ? <Moon size={15} /> : <Sun size={15} />}
+          {theme === "light" ? (
+            <Sun size={15} />
+          ) : theme === "dark" ? (
+            <Moon size={15} />
+          ) : (
+            <Monitor size={15} />
+          )}
         </button>
         <div className="text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]">
           v{appVersion}

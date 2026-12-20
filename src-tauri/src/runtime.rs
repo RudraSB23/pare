@@ -5,7 +5,7 @@ use crate::models::LocalModel;
 use crate::portable::PortablePaths;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -109,6 +109,98 @@ pub fn build_lora_cli_args(loras: &[ActiveLoraConfig]) -> Vec<String> {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SdProgressSnapshot {
+    pub step: u32,
+    pub total_steps: u32,
+    pub secs_per_step: Option<f64>,
+    pub phase: String,
+}
+
+impl Default for SdProgressSnapshot {
+    fn default() -> Self {
+        Self {
+            step: 0,
+            total_steps: 0,
+            secs_per_step: None,
+            phase: "preparing".to_string(),
+        }
+    }
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                let _ = chars.next();
+                for esc in chars.by_ref() {
+                    if esc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub fn parse_sd_progress_line(line: &str) -> Option<(u32, u32, Option<f64>)> {
+    let clean = strip_ansi(line);
+    let lower = clean.to_lowercase();
+    let looks_like_progress = clean.contains('|')
+        || lower.contains("s/it")
+        || lower.contains("it/s")
+        || lower.contains("step");
+    if !looks_like_progress {
+        return None;
+    }
+
+    // Find `<step>/<total>` token where 0 < total <= 500 and step <= total
+    let mut found_step: Option<(u32, u32)> = None;
+    for raw_tok in clean.split_whitespace() {
+        let tok = raw_tok.trim_matches(|c: char| !c.is_ascii_digit() && c != '/');
+        if let Some((a, b)) = tok.split_once('/') {
+            if b.contains('/') {
+                continue;
+            }
+            if let (Ok(step), Ok(total)) = (a.parse::<u32>(), b.parse::<u32>()) {
+                if total > 0 && total <= 500 && step <= total {
+                    found_step = Some((step, total));
+                    break;
+                }
+            }
+        }
+    }
+    let (step, total) = found_step?;
+
+    // Extract speed (`1.25s/it` or `2.50it/s`)
+    let mut secs_per_step: Option<f64> = None;
+    for raw_tok in lower.split_whitespace() {
+        let tok = raw_tok.trim_matches(|c: char| c == ',' || c == ';' || c == ')' || c == '(' || c == ']');
+        if let Some(num) = tok.strip_suffix("s/it") {
+            if let Ok(v) = num.parse::<f64>() {
+                if v > 0.0 && v < 600.0 {
+                    secs_per_step = Some(v);
+                    break;
+                }
+            }
+        } else if let Some(num) = tok.strip_suffix("it/s") {
+            if let Ok(v) = num.parse::<f64>() {
+                if v > 0.0 && v < 1000.0 {
+                    secs_per_step = Some(1.0 / v);
+                    break;
+                }
+            }
+        }
+    }
+
+    Some((step, total, secs_per_step))
+}
+
 struct ActiveProcess {
     child: Child,
     status: RuntimeStatus,
@@ -117,6 +209,7 @@ struct ActiveProcess {
 pub struct RuntimeManager {
     active: Mutex<Option<ActiveProcess>>,
     logs: Arc<StdMutex<VecDeque<String>>>,
+    sd_progress: Arc<StdMutex<SdProgressSnapshot>>,
     _job_guard: Option<JobGuard>,
 }
 
@@ -125,8 +218,31 @@ impl RuntimeManager {
         Self {
             active: Mutex::new(None),
             logs: Arc::new(StdMutex::new(VecDeque::with_capacity(600))),
+            sd_progress: Arc::new(StdMutex::new(SdProgressSnapshot::default())),
             _job_guard: JobGuard::new(),
         }
+    }
+
+    pub fn reset_sd_progress(&self, total_steps: u32) {
+        if let Ok(mut g) = self.sd_progress.lock() {
+            *g = SdProgressSnapshot {
+                step: 0,
+                total_steps,
+                secs_per_step: None,
+                phase: "preparing".to_string(),
+            };
+        }
+    }
+
+    pub fn get_sd_progress(&self) -> SdProgressSnapshot {
+        self.sd_progress
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn sd_progress_handle(&self) -> Arc<StdMutex<SdProgressSnapshot>> {
+        self.sd_progress.clone()
     }
 
     fn push_log(logs: &Arc<StdMutex<VecDeque<String>>>, line: String) {
@@ -187,7 +303,73 @@ impl RuntimeManager {
         Ok(port)
     }
 
+    fn handle_sd_stream<R: Read + Send + 'static>(
+        mut stream: R,
+        logs: Arc<StdMutex<VecDeque<String>>>,
+        sd_progress: Arc<StdMutex<SdProgressSnapshot>>,
+        tag: &'static str,
+    ) {
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            let mut line_buf = Vec::<u8>::new();
+            loop {
+                let n = match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                for &b in &chunk[..n] {
+                    if b == b'\r' || b == b'\n' {
+                        if !line_buf.is_empty() {
+                            let seg = String::from_utf8_lossy(&line_buf).to_string();
+                            line_buf.clear();
+                            let lower = seg.to_lowercase();
+                            if let Some((step, total, sps)) = parse_sd_progress_line(&seg) {
+                                if let Ok(mut p) = sd_progress.lock() {
+                                    p.step = step;
+                                    p.total_steps = total;
+                                    if sps.is_some() {
+                                        p.secs_per_step = sps;
+                                    }
+                                    p.phase = if step >= total {
+                                        "decoding".to_string()
+                                    } else {
+                                        "sampling".to_string()
+                                    };
+                                }
+                            } else if lower.contains("sampling completed") || lower.contains("decoding") {
+                                if let Ok(mut p) = sd_progress.lock() {
+                                    if p.total_steps > 0 {
+                                        p.step = p.total_steps;
+                                    }
+                                    p.phase = "decoding".to_string();
+                                }
+                            }
+                            if b == b'\n' {
+                                Self::push_log(&logs, format!("[{tag}] {seg}"));
+                            }
+                        }
+                    } else {
+                        line_buf.push(b);
+                    }
+                }
+            }
+            if !line_buf.is_empty() {
+                let seg = String::from_utf8_lossy(&line_buf).to_string();
+                Self::push_log(&logs, format!("[{tag}] {seg}"));
+            }
+        });
+    }
+
     fn attach_log_pipes(&self, child: &mut Child, tag: &'static str) {
+        if tag == "sd-server" {
+            if let Some(stdout) = child.stdout.take() {
+                Self::handle_sd_stream(stdout, self.logs.clone(), self.sd_progress.clone(), tag);
+            }
+            if let Some(stderr) = child.stderr.take() {
+                Self::handle_sd_stream(stderr, self.logs.clone(), self.sd_progress.clone(), tag);
+            }
+            return;
+        }
         if let Some(stdout) = child.stdout.take() {
             let logs = self.logs.clone();
             std::thread::spawn(move || {
@@ -218,17 +400,19 @@ impl RuntimeManager {
     ) -> Result<RuntimeStatus, String> {
         self.stop_all().await;
 
-        let use_cuda = effective.active_backend == "cuda"
-            && paths
-                .runtimes_dir
-                .join("llama-cuda")
-                .join("llama-server.exe")
-                .is_file();
-        let engine_dir = if use_cuda {
-            paths.runtimes_dir.join("llama-cuda")
-        } else {
-            paths.runtimes_dir.join("llama-cpu")
-        };
+        let cuda_exe = paths.runtimes_dir.join("llama-cuda").join("llama-server.exe");
+        let vulkan_exe = paths.runtimes_dir.join("llama-vulkan").join("llama-server.exe");
+        let (backend_label, engine_subdir, use_gpu) =
+            if effective.active_backend == "cuda" && cuda_exe.is_file() {
+                ("CUDA", "llama-cuda", true)
+            } else if (effective.active_backend == "vulkan" || effective.active_backend == "cuda")
+                && vulkan_exe.is_file()
+            {
+                ("Vulkan", "llama-vulkan", true)
+            } else {
+                ("CPU", "llama-cpu", false)
+            };
+        let engine_dir = paths.runtimes_dir.join(engine_subdir);
         let exe_path = engine_dir.join("llama-server.exe");
         if !exe_path.is_file() {
             return Err(format!("llama-server.exe not found at {}", exe_path.display()));
@@ -246,7 +430,7 @@ impl RuntimeManager {
             config,
         );
 
-        let ngl = if !use_cuda {
+        let ngl = if !use_gpu {
             0
         } else if config.gpu_layers_mode == "manual" {
             config.gpu_layers_manual.max(0) as u32
@@ -254,11 +438,15 @@ impl RuntimeManager {
             fit.recommended_ngl
         };
 
+        let _ = std::fs::create_dir_all(&paths.vulkan_cache_dir);
         let mut cmd = Command::new(&exe_path);
         cmd.current_dir(&engine_dir);
         cmd.env("TEMP", &paths.temp_dir);
         cmd.env("TMP", &paths.temp_dir);
         cmd.env("CUDA_CACHE_PATH", &paths.cuda_cache_dir);
+        cmd.env("MESA_SHADER_CACHE_DIR", &paths.vulkan_cache_dir);
+        cmd.env("AMD_VK_PIPELINE_CACHE_PATH", &paths.vulkan_cache_dir);
+        cmd.env("__GL_SHADER_DISK_CACHE_PATH", &paths.vulkan_cache_dir);
 
         cmd.args([
             "-m",
@@ -327,7 +515,7 @@ impl RuntimeManager {
             &self.logs,
             format!(
                 "[PARE] Launching llama-server ({}) on 127.0.0.1:{} | model={} | ngl={} | ctx={}{}",
-                if use_cuda { "CUDA" } else { "CPU" },
+                backend_label,
                 port,
                 model.filename,
                 ngl,
@@ -353,7 +541,7 @@ impl RuntimeManager {
             ready: false,
             phase: EnginePhase::Loading,
             engine: EngineKind::Llama,
-            backend_used: if use_cuda { "CUDA".to_string() } else { "CPU".to_string() },
+            backend_used: backend_label.to_string(),
             port: Some(port),
             model_name: Some(model.name.clone()),
             model_path: Some(model.path.clone()),
@@ -435,11 +623,16 @@ impl RuntimeManager {
     ) -> Result<RuntimeStatus, String> {
         self.stop_all().await;
 
-        let engine_dir = paths.runtimes_dir.join("sd-cuda");
+        let sd_cuda_exe = paths.runtimes_dir.join("sd-cuda").join("sd-server.exe");
+        let sd_vulkan_exe = paths.runtimes_dir.join("sd-vulkan").join("sd-server.exe");
+        let (backend_label, engine_subdir) = resolve_sd_engine_choice(
+            config.sd_backend.as_str(),
+            effective.active_backend.as_str(),
+            sd_cuda_exe.is_file(),
+            sd_vulkan_exe.is_file(),
+        )?;
+        let engine_dir = paths.runtimes_dir.join(engine_subdir);
         let exe_path = engine_dir.join("sd-server.exe");
-        if !exe_path.is_file() {
-            return Err(format!("sd-server.exe not found at {}", exe_path.display()));
-        }
 
         let port = Self::allocate_port()?;
         let max_vram_gib = if effective.vram_total_mb > 1024 {
@@ -450,12 +643,16 @@ impl RuntimeManager {
 
         let lora_dir = paths.models_dir.join("loras");
         let _ = std::fs::create_dir_all(&lora_dir);
+        let _ = std::fs::create_dir_all(&paths.vulkan_cache_dir);
 
         let mut cmd = Command::new(&exe_path);
         cmd.current_dir(&engine_dir);
         cmd.env("TEMP", &paths.temp_dir);
         cmd.env("TMP", &paths.temp_dir);
         cmd.env("CUDA_CACHE_PATH", &paths.cuda_cache_dir);
+        cmd.env("MESA_SHADER_CACHE_DIR", &paths.vulkan_cache_dir);
+        cmd.env("AMD_VK_PIPELINE_CACHE_PATH", &paths.vulkan_cache_dir);
+        cmd.env("__GL_SHADER_DISK_CACHE_PATH", &paths.vulkan_cache_dir);
 
         cmd.args([
             "--listen-ip",
@@ -491,8 +688,8 @@ impl RuntimeManager {
         Self::push_log(
             &self.logs,
             format!(
-                "[PARE] Launching sd-server (CUDA) on 127.0.0.1:{} | model={} | max_vram={:.1} GiB",
-                port, model.filename, max_vram_gib
+                "[PARE] Launching sd-server ({}) on 127.0.0.1:{} | model={} | max_vram={:.1} GiB",
+                backend_label, port, model.filename, max_vram_gib
             ),
         );
 
@@ -509,7 +706,7 @@ impl RuntimeManager {
             ready: false,
             phase: EnginePhase::Loading,
             engine: EngineKind::StableDiffusion,
-            backend_used: "CUDA".to_string(),
+            backend_used: backend_label.to_string(),
             port: Some(port),
             model_name: Some(model.name.clone()),
             model_path: Some(model.path.clone()),
@@ -582,6 +779,50 @@ impl RuntimeManager {
     }
 }
 
+pub fn resolve_sd_engine_choice(
+    sd_backend_pref: &str,
+    effective_backend: &str,
+    has_cuda: bool,
+    has_vulkan: bool,
+) -> Result<(&'static str, &'static str), String> {
+    match sd_backend_pref {
+        "cuda" => {
+            if has_cuda {
+                Ok(("CUDA", "sd-cuda"))
+            } else {
+                Err(
+                    "CUDA image engine is not installed. Install it in Setup & AI engines or switch Image engine to Vulkan."
+                        .to_string(),
+                )
+            }
+        }
+        "vulkan" => {
+            if has_vulkan {
+                Ok(("Vulkan", "sd-vulkan"))
+            } else {
+                Err(
+                    "Vulkan image engine is not installed. Install it in Setup & AI engines or switch Image engine to CUDA."
+                        .to_string(),
+                )
+            }
+        }
+        _ => {
+            if effective_backend == "cuda" && has_cuda {
+                Ok(("CUDA", "sd-cuda"))
+            } else if has_vulkan {
+                Ok(("Vulkan", "sd-vulkan"))
+            } else if has_cuda {
+                Ok(("CUDA", "sd-cuda"))
+            } else {
+                Err(
+                    "No Stable Diffusion engine installed. Open Setup & AI Engines to install the Image Creator Engine (Vulkan or CUDA)."
+                        .to_string(),
+                )
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,5 +849,45 @@ mod tests {
             build_lora_cli_args(&scaled),
             vec!["--lora-scaled", "a.gguf:0.75,b.gguf:1.00"]
         );
+    }
+
+    #[test]
+    fn parses_sd_progress_lines_with_speed_and_ignores_noise() {
+        assert_eq!(
+            parse_sd_progress_line("  |====>                | 4/20 - 1.25s/it"),
+            Some((4, 20, Some(1.25)))
+        );
+        let parsed = parse_sd_progress_line("  |===========>         | 12/20 - 2.50it/s").unwrap();
+        assert_eq!(parsed.0, 12);
+        assert_eq!(parsed.1, 20);
+        assert!((parsed.2.unwrap() - 0.4).abs() < 0.01);
+
+        assert_eq!(
+            parse_sd_progress_line("INFO loading model 2026/12/20 512x512"),
+            None
+        );
+    }
+
+    #[test]
+    fn resolves_sd_engine_choice_by_preference_and_availability() {
+        assert_eq!(
+            resolve_sd_engine_choice("auto", "cuda", true, true).unwrap(),
+            ("CUDA", "sd-cuda")
+        );
+        assert_eq!(
+            resolve_sd_engine_choice("auto", "vulkan", true, true).unwrap(),
+            ("Vulkan", "sd-vulkan")
+        );
+        assert_eq!(
+            resolve_sd_engine_choice("cuda", "vulkan", true, true).unwrap(),
+            ("CUDA", "sd-cuda")
+        );
+        assert_eq!(
+            resolve_sd_engine_choice("vulkan", "cuda", true, true).unwrap(),
+            ("Vulkan", "sd-vulkan")
+        );
+        assert!(resolve_sd_engine_choice("cuda", "vulkan", false, true).is_err());
+        assert!(resolve_sd_engine_choice("vulkan", "cuda", true, false).is_err());
+        assert!(resolve_sd_engine_choice("auto", "cpu", false, false).is_err());
     }
 }

@@ -4,9 +4,7 @@ import {
   ArrowSquareOut,
   CheckCircle,
   CircleNotch,
-  Cpu,
   DownloadSimple,
-  Eject,
   HardDrive,
   ShieldCheck,
   WarningCircle,
@@ -35,9 +33,7 @@ export function SettingsView() {
   const setUpdateModalOpen = usePareStore((s) => s.setUpdateModalOpen);
 
   const isolation = usePareStore((s) => s.isolation);
-  const setTab = usePareStore((s) => s.setTab);
   const setSetupWizardOpen = usePareStore((s) => s.setSetupWizardOpen);
-  const setEjectModalOpen = usePareStore((s) => s.setEjectModalOpen);
 
   const isDownloading = updateDownload.status === "downloading";
   const isVerifying = updateDownload.status === "verifying";
@@ -372,11 +368,11 @@ export function SettingsView() {
                   Color theme
                 </div>
                 <div className="text-[var(--text-secondary)] mt-0.5">
-                  Warm Cream Light paper canvas or Matte Charcoal Dark mode.
+                  Warm Cream Light, Matte Charcoal Dark, or follow your OS theme.
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-soft)] w-44">
-                {(["light", "dark"] as const).map((mode) => (
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-soft)] w-56">
+                {(["light", "dark", "system"] as const).map((mode) => (
                   <button
                     key={mode}
                     onClick={() => setTheme(mode)}
@@ -469,6 +465,29 @@ export function SettingsView() {
             </div>
 
             <label
+              htmlFor="set-auto-bench"
+              className="py-3.5 flex items-center justify-between gap-4 cursor-pointer"
+            >
+              <div>
+                <div className="font-medium text-[var(--text-primary)]">
+                  Auto-benchmark drive speed after startup
+                </div>
+                <div className="text-[var(--text-secondary)] mt-0.5">
+                  Runs a short 3-pass read test a few seconds after launch and saves the average speed in Device.
+                </div>
+              </div>
+              <input
+                id="set-auto-bench"
+                type="checkbox"
+                checked={appSettings.auto_benchmark_drive}
+                onChange={(e) =>
+                  saveAppSettings({ auto_benchmark_drive: e.target.checked })
+                }
+                className="w-4 h-4 accent-[var(--accent)] shrink-0"
+              />
+            </label>
+
+            <label
               htmlFor="set-clear-exit"
               className="py-3.5 flex items-center justify-between gap-4 cursor-pointer"
             >
@@ -553,20 +572,6 @@ export function SettingsView() {
             >
               <Wrench size={13} className="text-[var(--accent)]" />
               Setup & AI engines
-            </button>
-            <button
-              onClick={() => setTab("hardware")}
-              className="h-8 px-3 rounded-lg bg-[var(--bg-panel)] hover:bg-[var(--bg-subtle)] border border-[var(--border-default)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
-            >
-              <Cpu size={13} className="text-[var(--text-muted)]" />
-              Device & hardware settings
-            </button>
-            <button
-              onClick={() => setEjectModalOpen(true)}
-              className="h-8 px-3 rounded-lg bg-[var(--bg-panel)] hover:bg-[var(--bg-subtle)] border border-[var(--border-default)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
-            >
-              <Eject size={13} weight="bold" className="text-[var(--accent)]" />
-              Safe unplug
             </button>
           </div>
         </section>

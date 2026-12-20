@@ -113,7 +113,7 @@ jobs:
           body: |
             ### Quick Start (Portable Zero-Trace Setup)
             1. Download **`PARE.exe`** (or extract `PARE-windows-x64-portable.zip`) and place it onto any USB pendrive or local folder.
-            2. Launch **`PARE.exe`** — on first run, the **Setup Wizard** automatically downloads the local AI engines (`llama-cpu`, `llama-cuda`, `sd-cuda`) and an optional starter model directly onto the drive.
+            2. Launch **`PARE.exe`** and let the **Setup Wizard** download portable engines (`llama-cpu`, `llama-vulkan`, optional `llama-cuda`, `sd-vulkan`, `sd-cuda`) and an optional starter model inside `.pare/`.
             3. Verify file integrity using `SHA256SUMS.txt`.
           files: |
             release-assets/PARE.exe

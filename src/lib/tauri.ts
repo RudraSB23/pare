@@ -14,7 +14,9 @@ import type {
   HardwareSnapshot,
   HfRepoFile,
   HfSearchResult,
+  ImageGenProgressEvent,
   ImageGenRequest,
+  ImportProgressEvent,
   IsolationStatus,
   LocalLora,
   LocalModel,
@@ -42,6 +44,17 @@ export const api = {
   deleteLocalLora: (loraPath: string) =>
     invoke<void>("delete_local_lora_cmd", { loraPath }),
   openLorasFolder: () => invoke<void>("open_loras_folder_cmd"),
+  pickAndImportFiles: (
+    targetKind: "model" | "lora",
+    onEvent: (ev: ImportProgressEvent) => void
+  ) => {
+    const channel = new Channel<ImportProgressEvent>();
+    channel.onmessage = onEvent;
+    return invoke<string[]>("pick_and_import_files_cmd", {
+      targetKind,
+      onEvent: channel,
+    });
+  },
 
   getHfRecommendations: () => invoke<CatalogModel[]>("get_hf_recommendations_cmd"),
   searchHfModels: (query: string, filterKind: string) =>
@@ -122,8 +135,17 @@ export const api = {
   },
   stopGeneration: () => invoke<void>("stop_generation_cmd"),
 
-  generateImage: (request: ImageGenRequest) =>
-    invoke<GeneratedImageRecord>("generate_image_cmd", { request }),
+  generateImage: (
+    request: ImageGenRequest,
+    onEvent: (ev: ImageGenProgressEvent) => void
+  ) => {
+    const channel = new Channel<ImageGenProgressEvent>();
+    channel.onmessage = onEvent;
+    return invoke<GeneratedImageRecord>("generate_image_cmd", {
+      request,
+      onEvent: channel,
+    });
+  },
   listGeneratedImages: () => invoke<GeneratedImageRecord[]>("list_generated_images_cmd"),
   deleteGeneratedImage: (imageId: string) =>
     invoke<void>("delete_generated_image_cmd", { imageId }),
@@ -144,6 +166,8 @@ export const api = {
     });
   },
   cancelSetup: () => invoke<void>("cancel_setup_cmd"),
+  deleteRuntimeEngine: (engineId: string) =>
+    invoke<SetupStatus>("delete_runtime_engine_cmd", { engineId }),
 
   getAppVersion: () => invoke<string>("get_app_version_cmd"),
   getAppSettings: () => invoke<AppSettings>("get_app_settings_cmd"),

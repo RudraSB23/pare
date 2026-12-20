@@ -79,6 +79,12 @@ pub fn assess_llm_fit(
         effective.vram_free_mb.max((effective.vram_total_mb * 85) / 100)
     };
 
+    let gpu_tps_scale: f32 = if effective.active_backend == "vulkan" {
+        0.85
+    } else {
+        1.0
+    };
+
     // Respect manual -ngl override for estimation if active
     if config.gpu_layers_mode == "manual" {
         let manual_ngl = (config.gpu_layers_manual.max(0) as u32).min(layers);
@@ -95,8 +101,11 @@ pub fn assess_llm_fit(
             FitTier::Hybrid
         };
         let tps = match tier {
-            FitTier::FullGpu => 55.0 / (model_mb as f32 / 4000.0).max(0.7),
-            FitTier::Hybrid => (16.0 + 28.0 * gpu_ratio as f32) / (model_mb as f32 / 4000.0).max(0.8),
+            FitTier::FullGpu => (55.0 / (model_mb as f32 / 4000.0).max(0.7)) * gpu_tps_scale,
+            FitTier::Hybrid => {
+                ((16.0 + 28.0 * gpu_ratio as f32) / (model_mb as f32 / 4000.0).max(0.8))
+                    * gpu_tps_scale
+            }
             FitTier::CpuOnly => 8.0,
             FitTier::WontFit => 0.0,
         };
@@ -112,7 +121,8 @@ pub fn assess_llm_fit(
     }
 
     if total_needed_mb <= vram_budget {
-        let tps = (64.0 / (model_mb as f32 / 3800.0).max(0.65)).clamp(12.0, 120.0);
+        let tps = ((64.0 / (model_mb as f32 / 3800.0).max(0.65)).clamp(12.0, 120.0))
+            * gpu_tps_scale;
         return FitAssessment {
             tier: FitTier::FullGpu,
             recommended_ngl: layers,
@@ -135,7 +145,7 @@ pub fn assess_llm_fit(
 
         if ram_spill_mb <= effective.ram_available_mb {
             let gpu_frac = gpu_layers as f32 / layers as f32;
-            let tps = (12.0 + 36.0 * gpu_frac).clamp(6.0, 45.0);
+            let tps = ((12.0 + 36.0 * gpu_frac).clamp(6.0, 45.0)) * gpu_tps_scale;
             return FitAssessment {
                 tier: FitTier::Hybrid,
                 recommended_ngl: gpu_layers,
@@ -192,7 +202,7 @@ pub fn assess_sd_fit(model_size_bytes: u64, effective: &EffectiveHardware) -> Fi
             estimated_vram_mb: 0,
             estimated_ram_mb: needed_vram,
             estimated_tps: 0.0,
-            reason: "Stable Diffusion CUDA runtime requires an NVIDIA GPU (>= 2 GB VRAM)".to_string(),
+            reason: "Stable Diffusion GPU runtime requires a GPU (>= 2 GB VRAM)".to_string(),
         };
     }
 
@@ -273,5 +283,19 @@ mod tests {
         let cfg = HardwareConfig::default();
         let fit = assess_llm_fit(5_335_285_728, 0, 42, 4096, "q8_0", &eff, &cfg);
         assert_eq!(fit.tier, FitTier::WontFit);
+    }
+
+    #[test]
+    fn amd_8gb_vulkan_fits_and_scales_tps() {
+        let eff_vk = EffectiveHardware {
+            gpu_name: Some("AMD Radeon RX 7600".to_string()),
+            ..mock_effective(8192, 7500, 16000, "vulkan")
+        };
+        let eff_cu = mock_effective(8192, 7500, 16000, "cuda");
+        let cfg = HardwareConfig::default();
+        let fit_vk = assess_llm_fit(3_000_000_000, 0, 32, 4096, "q8_0", &eff_vk, &cfg);
+        let fit_cu = assess_llm_fit(3_000_000_000, 0, 32, 4096, "q8_0", &eff_cu, &cfg);
+        assert_eq!(fit_vk.tier, FitTier::FullGpu);
+        assert!(fit_vk.estimated_tps < fit_cu.estimated_tps);
     }
 }

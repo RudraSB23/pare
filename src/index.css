@@ -417,3 +417,72 @@
 .pare-view-enter {
   animation: pare-view-enter 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+@keyframes pare-splash-logo {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes pare-splash-text {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pare-splash-bar {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes pare-app-reveal {
+  from {
+    opacity: 0;
+    transform: scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.pare-splash-logo {
+  animation: pare-splash-logo 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pare-splash-text {
+  animation: pare-splash-text 320ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both;
+}
+
+.pare-splash-bar {
+  transform-origin: left center;
+  animation: pare-splash-bar 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pare-app-reveal {
+  animation: pare-app-reveal 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pare-splash-logo,
+  .pare-splash-text,
+  .pare-splash-bar,
+  .pare-app-reveal,
+  .pare-view-enter {
+    animation: none;
+  }
+}

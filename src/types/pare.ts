@@ -1,5 +1,15 @@
 export type AppTab = "chat" | "image" | "models" | "hardware" | "logs" | "settings";
 
+export type ThemePreference = "light" | "dark" | "system";
+
+export interface LightboxImageItem {
+  src: string;
+  alt?: string;
+  caption?: string;
+  meta?: string;
+  filename?: string;
+}
+
 export type FitTier = "full_gpu" | "hybrid" | "cpu_only" | "wont_fit";
 
 export interface FitAssessment {
@@ -64,8 +74,11 @@ export interface DetectedHardware {
   ram_used_mb: number;
   gpus: GpuInfo[];
   cuda_runtime_available: boolean;
+  vulkan_runtime_available: boolean;
   cpu_runtime_available: boolean;
   sd_runtime_available: boolean;
+  sd_cuda_runtime_available: boolean;
+  sd_vulkan_runtime_available: boolean;
   drive_read_mbps: number | null;
 }
 
@@ -73,7 +86,8 @@ export interface HardwareConfig {
   override_enabled: boolean;
   custom_vram_mb: number | null;
   custom_ram_mb: number | null;
-  backend: "auto" | "cuda" | "cpu";
+  backend: "auto" | "cuda" | "vulkan" | "cpu";
+  sd_backend: "auto" | "cuda" | "vulkan";
   gpu_layers_mode: "auto" | "manual";
   gpu_layers_manual: number;
   cpu_threads: number;
@@ -92,7 +106,7 @@ export interface EffectiveHardware {
   ram_total_mb: number;
   ram_available_mb: number;
   cpu_threads: number;
-  active_backend: "cuda" | "cpu";
+  active_backend: "cuda" | "vulkan" | "cpu";
   is_overridden: boolean;
   gpu_name: string | null;
 }
@@ -320,13 +334,58 @@ export interface SafeEjectReport {
 export interface SetupStatus {
   needs_setup: boolean;
   has_llama_cpu: boolean;
+  has_llama_vulkan: boolean;
   has_llama_cuda: boolean;
+  has_sd_vulkan: boolean;
   has_sd_cuda: boolean;
+  llama_cpu_bytes: number;
+  llama_vulkan_bytes: number;
+  llama_cuda_bytes: number;
+  sd_vulkan_bytes: number;
+  sd_cuda_bytes: number;
   has_nvidia_gpu: boolean;
+  has_any_gpu: boolean;
   gpu_name: string | null;
+  gpu_vendor: string | null;
   local_model_count: number;
   portable_root: string;
 }
+
+export type ImportProgressEvent =
+  | { event: "Started"; data: { total_files: number } }
+  | {
+      event: "Progress";
+      data: {
+        filename: string;
+        file_index: number;
+        total_files: number;
+        copied_bytes: number;
+        total_bytes: number;
+      };
+    }
+  | { event: "Completed"; data: { imported_files: string[] } }
+  | { event: "Cancelled" };
+
+export interface ImageGenProgress {
+  step: number;
+  totalSteps: number;
+  elapsedSecs: number;
+  etaSecs: number | null;
+  secsPerStep: number | null;
+  phase: string;
+}
+
+export type ImageGenProgressEvent = {
+  event: "Progress";
+  data: {
+    step: number;
+    total_steps: number;
+    elapsed_secs: number;
+    eta_secs: number | null;
+    secs_per_step: number | null;
+    phase: string;
+  };
+};
 
 export interface StarterModelOption {
   repo_id: string;
@@ -338,7 +397,9 @@ export interface StarterModelOption {
 
 export interface SetupOptions {
   install_llama_cpu: boolean;
+  install_llama_vulkan: boolean;
   install_llama_cuda: boolean;
+  install_sd_vulkan: boolean;
   install_sd_cuda: boolean;
   starter_model: StarterModelOption | null;
 }
@@ -368,7 +429,9 @@ export type SetupProgressEvent =
       event: "Completed";
       data: {
         installed_cpu: boolean;
+        installed_vulkan: boolean;
         installed_cuda: boolean;
+        installed_sd_vulkan: boolean;
         installed_sd: boolean;
         installed_model: boolean;
       };
@@ -384,6 +447,7 @@ export interface AppSettings {
   default_web_search: boolean;
   default_reasoning_effort: "none" | "low" | "high" | "max";
   clear_cache_on_exit: boolean;
+  auto_benchmark_drive: boolean;
   skipped_version: string | null;
 }
 

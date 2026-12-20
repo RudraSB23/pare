@@ -67,6 +67,19 @@ pub struct ImageGenResult {
     pub record: GeneratedImageRecord,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "event", content = "data")]
+pub enum ImageGenProgressEvent {
+    Progress {
+        step: u32,
+        total_steps: u32,
+        elapsed_secs: u64,
+        eta_secs: Option<u64>,
+        secs_per_step: Option<f64>,
+        phase: String,
+    },
+}
+
 pub async fn generate_sd_image(
     paths: &PortablePaths,
     db: &Database,

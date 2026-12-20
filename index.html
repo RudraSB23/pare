@@ -7,7 +7,15 @@
     <title>PARE: Pendrive AI Runtime Engine</title>
     <script>
       try {
-        var t = localStorage.getItem("pare-theme") === "dark" ? "dark" : "light";
+        var pref = localStorage.getItem("pare-theme") || "light";
+        var t =
+          pref === "dark"
+            ? "dark"
+            : pref === "system"
+            ? window.matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light"
+            : "light";
         document.documentElement.dataset.theme = t;
       } catch (e) {
         document.documentElement.dataset.theme = "light";

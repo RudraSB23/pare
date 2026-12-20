@@ -11,15 +11,17 @@ use crate::hf::{
     build_dynamic_recommendations, download_model_with_optional_mmproj, list_hf_repo_files,
     search_hf_models, CatalogModel, DownloadEvent, DownloadManager, HfRepoFile, HfSearchResult,
 };
-use crate::image_gen::{attach_data_urls, generate_sd_image, ImageGenRequest};
+use crate::image_gen::{attach_data_urls, generate_sd_image, ImageGenProgressEvent, ImageGenRequest};
 use crate::models::{
-    delete_local_lora_file, delete_local_model_files, scan_local_loras, scan_local_models,
+    delete_local_lora_file, delete_local_model_files, import_files_streaming,
+    pick_files_native_windows, scan_local_loras, scan_local_models, ImportProgressEvent,
     LocalLora, LocalModel, ModelKind,
 };
 use crate::portable::{get_isolation_status, wipe_ephemeral_caches, IsolationStatus, PortablePaths};
 use crate::runtime::{ActiveLoraConfig, EngineKind, RuntimeManager, RuntimeStatus};
 use crate::setup::{
-    check_setup_status, run_full_setup, SetupManager, SetupOptions, SetupProgressEvent, SetupStatus,
+    check_setup_status, delete_runtime_engine, run_full_setup, SetupManager, SetupOptions,
+    SetupProgressEvent, SetupStatus,
 };
 use crate::updater::{
     check_for_updates, download_and_verify_update, spawn_portable_swap_and_restart, AppSettings,
@@ -170,7 +172,7 @@ pub async fn save_hardware_config_cmd(
 
 #[tauri::command]
 pub async fn list_local_models_cmd(state: State<'_, AppState>) -> Result<Vec<LocalModel>, String> {
-    let snap = current_hardware_snapshot_async(&state, false).await?;
+    let snap = current_hardware_snapshot_async(&state, true).await?;
     let paths = state.paths.clone();
     tokio::task::spawn_blocking(move || scan_local_models(&paths, &snap.effective, &snap.config))
         .await
@@ -227,6 +229,28 @@ pub fn open_loras_folder_cmd(state: State<'_, AppState>) -> Result<(), String> {
         let _ = dir;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn pick_and_import_files_cmd(
+    state: State<'_, AppState>,
+    target_kind: String,
+    on_event: Channel<ImportProgressEvent>,
+) -> Result<Vec<String>, String> {
+    let kind_for_pick = target_kind.clone();
+    let picked = tokio::task::spawn_blocking(move || pick_files_native_windows(&kind_for_pick))
+        .await
+        .map_err(|e| format!("File picker task error: {e}"))??;
+    if picked.is_empty() {
+        let _ = on_event.send(ImportProgressEvent::Cancelled);
+        return Ok(Vec::new());
+    }
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        import_files_streaming(&paths, &picked, &target_kind, &on_event)
+    })
+    .await
+    .map_err(|e| format!("Import task error: {e}"))?
 }
 
 #[tauri::command]
@@ -456,6 +480,7 @@ pub async fn stop_generation_cmd(state: State<'_, AppState>) -> Result<(), Strin
 pub async fn generate_image_cmd(
     state: State<'_, AppState>,
     request: ImageGenRequest,
+    on_event: Channel<ImageGenProgressEvent>,
 ) -> Result<GeneratedImageRecord, String> {
     let status = state.runtime.status().await;
     if !status.running || status.engine != EngineKind::StableDiffusion {
@@ -471,7 +496,63 @@ pub async fn generate_image_cmd(
     let model_name = status
         .model_name
         .unwrap_or_else(|| "Stable Diffusion".to_string());
-    generate_sd_image(&state.paths, &state.db, port, &model_name, request).await
+
+    let total_steps = request.steps.max(1);
+    state.runtime.reset_sd_progress(total_steps);
+    let _ = on_event.send(ImageGenProgressEvent::Progress {
+        step: 0,
+        total_steps,
+        elapsed_secs: 0,
+        eta_secs: None,
+        secs_per_step: None,
+        phase: "preparing".to_string(),
+    });
+
+    let progress_handle = state.runtime.sd_progress_handle();
+    let poll_channel = on_event.clone();
+    let started = Instant::now();
+    let poller = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            interval.tick().await;
+            let snap = progress_handle
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let elapsed_secs = started.elapsed().as_secs();
+            let step = snap.step;
+            let total = if snap.total_steps > 0 {
+                snap.total_steps
+            } else {
+                total_steps
+            };
+            let eta_secs = if step > 0 && step < total {
+                let remaining = (total - step) as f64;
+                if let Some(sps) = snap.secs_per_step {
+                    Some((remaining * sps).round().max(1.0) as u64)
+                } else if elapsed_secs > 0 {
+                    let avg = started.elapsed().as_secs_f64() / step as f64;
+                    Some((remaining * avg).round().max(1.0) as u64)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let _ = poll_channel.send(ImageGenProgressEvent::Progress {
+                step,
+                total_steps: total,
+                elapsed_secs,
+                eta_secs,
+                secs_per_step: snap.secs_per_step,
+                phase: snap.phase,
+            });
+        }
+    });
+
+    let result = generate_sd_image(&state.paths, &state.db, port, &model_name, request).await;
+    poller.abort();
+    result
 }
 
 #[tauri::command]
@@ -535,9 +616,27 @@ pub fn quit_app_cmd(app: tauri::AppHandle) {
 
 #[tauri::command]
 pub async fn get_setup_status_cmd(state: State<'_, AppState>) -> Result<SetupStatus, String> {
-    let snap = current_hardware_snapshot_async(&state, false).await?;
+    let snap = current_hardware_snapshot_async(&state, true).await?;
     let paths = state.paths.clone();
     tokio::task::spawn_blocking(move || check_setup_status(&paths, &snap.detected))
+        .await
+        .map_err(|e| format!("Setup check join error: {e}"))
+}
+
+#[tauri::command]
+pub async fn delete_runtime_engine_cmd(
+    state: State<'_, AppState>,
+    engine_id: String,
+) -> Result<SetupStatus, String> {
+    state.runtime.stop_all().await;
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || delete_runtime_engine(&paths, &engine_id))
+        .await
+        .map_err(|e| format!("Delete engine join error: {e}"))??;
+    *state.hw_cache.lock().unwrap() = None;
+    let snap = current_hardware_snapshot_async(&state, true).await?;
+    let paths2 = state.paths.clone();
+    tokio::task::spawn_blocking(move || check_setup_status(&paths2, &snap.detected))
         .await
         .map_err(|e| format!("Setup check join error: {e}"))
 }

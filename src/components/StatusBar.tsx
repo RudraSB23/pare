@@ -77,21 +77,25 @@ export function StatusBar() {
       <div className="flex items-center gap-3.5 shrink-0">
         {eff && (
           <div className="hidden sm:flex items-center gap-2">
-            {eff.active_backend === "cuda" ? (
+            {eff.active_backend === "cuda" || eff.active_backend === "vulkan" ? (
               <>
                 <span className="text-[var(--text-muted)] font-medium">GPU</span>
-                <div className="w-10 h-[3px] rounded-full bg-[var(--bg-strong)] overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-150 ${
-                      vramPct >= 88 ? "bg-[var(--status-warn)]" : "bg-[var(--status-ok)]"
-                    }`}
-                    style={{ width: `${vramPct}%` }}
-                  />
-                </div>
+                {gpu && gpu.vram_used_mb > 0 && (
+                  <div className="w-10 h-[3px] rounded-full bg-[var(--bg-strong)] overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-150 ${
+                        vramPct >= 88 ? "bg-[var(--status-warn)]" : "bg-[var(--status-ok)]"
+                      }`}
+                      style={{ width: `${vramPct}%` }}
+                    />
+                  </div>
+                )}
                 <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                  {gpu
+                  {gpu && gpu.vram_used_mb > 0
                     ? `${formatMb(gpu.vram_used_mb)} / ${formatMb(eff.vram_total_mb)}`
-                    : formatMb(eff.vram_total_mb)}
+                    : `${formatMb(eff.vram_total_mb)} · ${
+                        eff.active_backend === "cuda" ? "CUDA" : "Vulkan"
+                      }`}
                 </span>
               </>
             ) : (

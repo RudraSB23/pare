@@ -1,11 +1,13 @@
 import { useEffect } from "react";
+import { ImageLightboxModal } from "./components/ImageLightboxModal";
 import { NavRail } from "./components/NavRail";
 import { SafeEjectModal } from "./components/SafeEjectModal";
 import { SetupWizardModal } from "./components/SetupWizardModal";
+import { StartupSplash } from "./components/StartupSplash";
 import { StatusBar } from "./components/StatusBar";
 import { TopBar } from "./components/TopBar";
 import { UpdateModal } from "./components/UpdateModal";
-import { usePareStore } from "./store/usePareStore";
+import { resolveAppliedTheme, usePareStore } from "./store/usePareStore";
 import { ChatView } from "./views/ChatView";
 import { HardwareLabView } from "./views/HardwareLabView";
 import { ImageStudioView } from "./views/ImageStudioView";
@@ -20,7 +22,14 @@ export function App() {
   const refreshTelemetry = usePareStore((s) => s.refreshTelemetry);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.theme = resolveAppliedTheme(theme);
+    if (theme !== "system" || typeof window === "undefined") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => {
+      document.documentElement.dataset.theme = media.matches ? "dark" : "light";
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
   }, [theme]);
 
   useEffect(() => {
@@ -32,7 +41,7 @@ export function App() {
   }, [bootstrap, refreshTelemetry]);
 
   return (
-    <div className="h-[100dvh] w-screen flex overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="h-[100dvh] w-screen flex overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] pare-app-reveal">
       <NavRail />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
@@ -53,6 +62,8 @@ export function App() {
       <SafeEjectModal />
       <SetupWizardModal />
       <UpdateModal />
+      <ImageLightboxModal />
+      <StartupSplash />
     </div>
   );
 }

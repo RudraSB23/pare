@@ -10,6 +10,7 @@ pub struct PortablePaths {
     pub webview_dir: PathBuf,
     pub temp_dir: PathBuf,
     pub cuda_cache_dir: PathBuf,
+    pub vulkan_cache_dir: PathBuf,
     pub hf_cache_dir: PathBuf,
     pub db_path: PathBuf,
     pub models_dir: PathBuf,
@@ -80,6 +81,7 @@ impl PortablePaths {
             webview_dir: pare_dir.join("webview2"),
             temp_dir: pare_dir.join("temp"),
             cuda_cache_dir: pare_dir.join("cuda_cache"),
+            vulkan_cache_dir: pare_dir.join("vulkan_cache"),
             hf_cache_dir: pare_dir.join("hf_cache"),
             db_path: pare_dir.join("pare.db"),
             models_dir: pare_dir.join("models"),
@@ -96,6 +98,7 @@ impl PortablePaths {
             &self.webview_dir,
             &self.temp_dir,
             &self.cuda_cache_dir,
+            &self.vulkan_cache_dir,
             &self.hf_cache_dir,
             &self.runtimes_dir,
             &self.models_dir,
@@ -189,14 +192,36 @@ pub fn dir_size_bytes(path: &Path) -> u64 {
     total
 }
 
+fn clear_dir_contents_best_effort(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut freed = 0u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            freed = freed.saturating_add(clear_dir_contents_best_effort(&p));
+            let _ = fs::remove_dir(&p);
+        } else {
+            let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if fs::remove_file(&p).is_ok() {
+                freed = freed.saturating_add(len);
+            }
+        }
+    }
+    freed
+}
+
 pub fn wipe_ephemeral_caches(paths: &PortablePaths) -> Result<u64, String> {
     let mut freed = 0u64;
-    for dir in [&paths.temp_dir, &paths.cuda_cache_dir, &paths.hf_cache_dir] {
-        freed = freed.saturating_add(dir_size_bytes(dir));
-        if dir.exists() {
-            fs::remove_dir_all(dir).map_err(|e| format!("Failed to clear {}: {e}", dir.display()))?;
-        }
-        fs::create_dir_all(dir).map_err(|e| format!("Failed to recreate {}: {e}", dir.display()))?;
+    for dir in [
+        &paths.temp_dir,
+        &paths.cuda_cache_dir,
+        &paths.vulkan_cache_dir,
+        &paths.hf_cache_dir,
+    ] {
+        let _ = fs::create_dir_all(dir);
+        freed = freed.saturating_add(clear_dir_contents_best_effort(dir));
     }
     Ok(freed)
 }
@@ -240,6 +265,7 @@ pub fn get_isolation_status(paths: &PortablePaths, include_webview_size: bool) -
 
     let ephemeral_cache_bytes = dir_size_bytes(&paths.temp_dir)
         + dir_size_bytes(&paths.cuda_cache_dir)
+        + dir_size_bytes(&paths.vulkan_cache_dir)
         + dir_size_bytes(&paths.hf_cache_dir);
     let webview_cache_bytes = if include_webview_size {
         dir_size_bytes(&paths.webview_dir)
@@ -294,6 +320,7 @@ mod tests {
             &paths.webview_dir,
             &paths.temp_dir,
             &paths.cuda_cache_dir,
+            &paths.vulkan_cache_dir,
             &paths.hf_cache_dir,
             &paths.db_path,
         ] {
@@ -353,6 +380,30 @@ mod tests {
         assert!(!temp_root.join("models").exists());
         assert!(!temp_root.join("runtimes").exists());
         assert!(!temp_root.join("outputs").exists());
+
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn clears_nested_cache_files_while_keeping_root_dirs() {
+        let temp_root = std::env::temp_dir().join(format!("pare_wipe_{}", uuid::Uuid::new_v4()));
+        let paths = PortablePaths::from_root(temp_root.clone());
+        paths.ensure_dirs().expect("dirs");
+
+        let nested_dir = paths.temp_dir.join("sub");
+        fs::create_dir_all(&nested_dir).unwrap();
+        let nested_file = nested_dir.join("scratch.bin");
+        let vk_file = paths.vulkan_cache_dir.join("shader.bin");
+        fs::write(&nested_file, b"12345").unwrap();
+        fs::write(&vk_file, b"abcdef").unwrap();
+
+        let freed = wipe_ephemeral_caches(&paths).expect("wipe ok");
+        assert_eq!(freed, 11);
+        assert!(!nested_file.exists());
+        assert!(!nested_dir.exists());
+        assert!(!vk_file.exists());
+        assert!(paths.temp_dir.is_dir());
+        assert!(paths.vulkan_cache_dir.is_dir());
 
         let _ = fs::remove_dir_all(&temp_root);
     }

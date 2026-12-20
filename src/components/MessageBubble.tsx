@@ -13,6 +13,7 @@ import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
+import { usePareStore } from "../store/usePareStore";
 import type { WebSearchResult } from "../types/pare";
 
 interface Props {
@@ -91,6 +92,7 @@ export function MessageBubble({
 }: Props) {
   const [thinkOpen, setThinkOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const openLightbox = usePareStore((s) => s.openLightbox);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(content);
@@ -106,12 +108,28 @@ export function MessageBubble({
           {images.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {images.map((src, i) => (
-                <img
+                <button
                   key={i}
-                  src={src}
-                  alt="Attached input"
-                  className="max-h-48 rounded-lg border border-[var(--border-default)] object-contain bg-[var(--bg-card)]"
-                />
+                  type="button"
+                  onClick={() =>
+                    openLightbox(
+                      images.map((imgSrc, idx) => ({
+                        src: imgSrc,
+                        alt: `Attached image ${idx + 1}`,
+                        filename: `attachment-${idx + 1}.png`,
+                      })),
+                      i
+                    )
+                  }
+                  aria-label={`View attached image ${i + 1} full screen`}
+                  className="rounded-lg overflow-hidden border border-[var(--border-default)] bg-[var(--bg-card)] cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  <img
+                    src={src}
+                    alt={`Attached input ${i + 1}`}
+                    className="max-h-48 object-contain"
+                  />
+                </button>
               ))}
             </div>
           )}
@@ -259,6 +277,25 @@ export function MessageBubble({
             remarkPlugins={[remarkGfm]}
             rehypePlugins={[rehypeHighlight]}
             components={{
+              img: ({ src, alt }) => {
+                if (!src) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openLightbox([{ src, alt: alt || "Image", caption: alt }])
+                    }
+                    aria-label={`View image full screen: ${alt || "image"}`}
+                    className="inline-block my-2 rounded-lg overflow-hidden border border-[var(--border-default)] cursor-zoom-in"
+                  >
+                    <img
+                      src={src}
+                      alt={alt || ""}
+                      className="max-h-80 object-contain"
+                    />
+                  </button>
+                );
+              },
               a: ({ href, children, ...props }) => {
                 const text =
                   typeof children === "string"

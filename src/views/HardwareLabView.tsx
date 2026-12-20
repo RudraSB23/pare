@@ -16,6 +16,7 @@ export function HardwareLabView() {
   const hardware = usePareStore((s) => s.hardware);
   const setupStatus = usePareStore((s) => s.setupStatus);
   const setSetupWizardOpen = usePareStore((s) => s.setSetupWizardOpen);
+  const refreshEnginesAndHardware = usePareStore((s) => s.refreshEnginesAndHardware);
   const localModels = usePareStore((s) => s.localModels);
   const saveHardwareConfig = usePareStore((s) => s.saveHardwareConfig);
   const benchmarkDrive = usePareStore((s) => s.benchmarkDrive);
@@ -25,10 +26,14 @@ export function HardwareLabView() {
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
-    if (hardware?.config && !draft) {
+    void refreshEnginesAndHardware();
+  }, [refreshEnginesAndHardware]);
+
+  useEffect(() => {
+    if (hardware?.config) {
       setDraft(hardware.config);
     }
-  }, [hardware, draft]);
+  }, [hardware?.config]);
 
   if (!hardware || !draft) {
     return (
@@ -67,7 +72,7 @@ export function HardwareLabView() {
         ...draft,
         override_enabled: true,
         custom_vram_mb: 4096,
-        backend: "cuda",
+        backend: "auto",
         gpu_layers_mode: "auto",
       });
     } else if (preset === "vram8") {
@@ -75,7 +80,7 @@ export function HardwareLabView() {
         ...draft,
         override_enabled: true,
         custom_vram_mb: 8192,
-        backend: "cuda",
+        backend: "auto",
         gpu_layers_mode: "auto",
       });
     } else if (preset === "vram12") {
@@ -83,7 +88,7 @@ export function HardwareLabView() {
         ...draft,
         override_enabled: true,
         custom_vram_mb: 12288,
-        backend: "cuda",
+        backend: "auto",
         gpu_layers_mode: "auto",
       });
     } else if (preset === "cpu") {
@@ -101,11 +106,11 @@ export function HardwareLabView() {
     ? "native"
     : draft.backend === "cpu" && draft.custom_vram_mb === 0
     ? "cpu"
-    : draft.backend === "cuda" && draft.custom_vram_mb === 4096
+    : draft.backend !== "cpu" && draft.custom_vram_mb === 4096
     ? "vram4"
-    : draft.backend === "cuda" && draft.custom_vram_mb === 8192
+    : draft.backend !== "cpu" && draft.custom_vram_mb === 8192
     ? "vram8"
-    : draft.backend === "cuda" && draft.custom_vram_mb === 12288
+    : draft.backend !== "cpu" && draft.custom_vram_mb === 12288
     ? "vram12"
     : null;
 
@@ -135,12 +140,20 @@ export function HardwareLabView() {
               </span>
               <span
                 className={`text-[11px] font-medium ${
-                  det.cuda_runtime_available
+                  eff.active_backend === "cuda" || eff.active_backend === "vulkan"
                     ? "text-[var(--status-ok-text)]"
+                    : det.cuda_runtime_available || det.vulkan_runtime_available
+                    ? "text-[var(--text-secondary)]"
                     : "text-[var(--status-err-text)]"
                 }`}
               >
-                {det.cuda_runtime_available ? "CUDA ready" : "No GPU engine"}
+                {eff.active_backend === "cuda"
+                  ? "CUDA ready"
+                  : eff.active_backend === "vulkan"
+                  ? "Vulkan ready"
+                  : det.cuda_runtime_available || det.vulkan_runtime_available
+                  ? "GPU engine installed"
+                  : "No GPU engine"}
               </span>
             </div>
             {gpu ? (
@@ -173,7 +186,7 @@ export function HardwareLabView() {
               </>
             ) : (
               <div className="text-xs text-[var(--text-secondary)]">
-                No NVIDIA GPU detected. CPU fallback active.
+                No dedicated GPU detected. CPU fallback active.
               </div>
             )}
           </div>
@@ -214,7 +227,7 @@ export function HardwareLabView() {
           <div className="p-5 space-y-3">
             <div className="flex items-center justify-between text-xs">
               <span className="text-[var(--text-muted)] font-medium">
-                USB sequential read
+                USB average read
               </span>
               <button
                 onClick={handleBench}
@@ -240,7 +253,7 @@ export function HardwareLabView() {
               <div className="text-xs text-[var(--text-secondary)]">
                 {det.drive_read_mbps !== null && det.drive_read_mbps < 120
                   ? "Slower USB: enable USB safe loading below."
-                  : "Measures model weight load throughput."}
+                  : "3-pass average read throughput."}
               </div>
             )}
           </div>
@@ -258,8 +271,10 @@ export function HardwareLabView() {
 
             {[
               { label: "CPU", ok: det.cpu_runtime_available },
+              { label: "Vulkan GPU", ok: det.vulkan_runtime_available },
               { label: "CUDA GPU", ok: det.cuda_runtime_available },
-              { label: "Image SD", ok: det.sd_runtime_available },
+              { label: "Image Vulkan", ok: det.sd_vulkan_runtime_available },
+              { label: "Image CUDA", ok: det.sd_cuda_runtime_available },
             ].map((eng) => (
               <span
                 key={eng.label}
@@ -453,7 +468,7 @@ export function HardwareLabView() {
                   htmlFor="hw-backend"
                   className="block text-xs font-medium text-[var(--text-secondary)]"
                 >
-                  Run AI on
+                  Chat engine
                 </label>
                 <Select
                   id="hw-backend"
@@ -465,9 +480,34 @@ export function HardwareLabView() {
                     })
                   }
                   options={[
-                    { value: "auto", label: "Automatic (GPU if available)" },
-                    { value: "cuda", label: "Always GPU (NVIDIA)" },
+                    { value: "auto", label: "Automatic (CUDA, then Vulkan, then CPU)" },
+                    { value: "cuda", label: "NVIDIA GPU (CUDA)" },
+                    { value: "vulkan", label: "Universal GPU (Vulkan)" },
                     { value: "cpu", label: "Always CPU (processor only)" },
+                  ]}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="hw-sd-backend"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  Image engine
+                </label>
+                <Select
+                  id="hw-sd-backend"
+                  value={draft.sd_backend ?? "auto"}
+                  onChange={(v) =>
+                    setDraft({
+                      ...draft,
+                      sd_backend: v as HardwareConfig["sd_backend"],
+                    })
+                  }
+                  options={[
+                    { value: "auto", label: "Automatic (best available)" },
+                    { value: "cuda", label: "NVIDIA GPU (CUDA)" },
+                    { value: "vulkan", label: "Universal GPU (Vulkan)" },
                   ]}
                 />
               </div>

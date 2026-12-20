@@ -22,10 +22,19 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 pub struct SetupStatus {
     pub needs_setup: bool,
     pub has_llama_cpu: bool,
+    pub has_llama_vulkan: bool,
     pub has_llama_cuda: bool,
+    pub has_sd_vulkan: bool,
     pub has_sd_cuda: bool,
+    pub llama_cpu_bytes: u64,
+    pub llama_vulkan_bytes: u64,
+    pub llama_cuda_bytes: u64,
+    pub sd_vulkan_bytes: u64,
+    pub sd_cuda_bytes: u64,
     pub has_nvidia_gpu: bool,
+    pub has_any_gpu: bool,
     pub gpu_name: Option<String>,
+    pub gpu_vendor: Option<String>,
     pub local_model_count: usize,
     pub portable_root: String,
 }
@@ -42,7 +51,11 @@ pub struct StarterModelOption {
 #[derive(Debug, Clone, Deserialize)]
 pub struct SetupOptions {
     pub install_llama_cpu: bool,
+    #[serde(default)]
+    pub install_llama_vulkan: bool,
     pub install_llama_cuda: bool,
+    #[serde(default)]
+    pub install_sd_vulkan: bool,
     pub install_sd_cuda: bool,
     pub starter_model: Option<StarterModelOption>,
 }
@@ -68,7 +81,9 @@ pub enum SetupProgressEvent {
     },
     Completed {
         installed_cpu: bool,
+        installed_vulkan: bool,
         installed_cuda: bool,
+        installed_sd_vulkan: bool,
         installed_sd: bool,
         installed_model: bool,
     },
@@ -164,10 +179,20 @@ pub fn check_setup_status(paths: &PortablePaths, detected: &DetectedHardware) ->
         .join("llama-cpu")
         .join("llama-server.exe")
         .is_file();
+    let has_llama_vulkan = paths
+        .runtimes_dir
+        .join("llama-vulkan")
+        .join("llama-server.exe")
+        .is_file();
     let has_llama_cuda = paths
         .runtimes_dir
         .join("llama-cuda")
         .join("llama-server.exe")
+        .is_file();
+    let has_sd_vulkan = paths
+        .runtimes_dir
+        .join("sd-vulkan")
+        .join("sd-server.exe")
         .is_file();
     let has_sd_cuda = paths
         .runtimes_dir
@@ -175,21 +200,83 @@ pub fn check_setup_status(paths: &PortablePaths, detected: &DetectedHardware) ->
         .join("sd-server.exe")
         .is_file();
 
-    let needs_setup = !has_llama_cpu && !has_llama_cuda;
-    let has_nvidia_gpu = !detected.gpus.is_empty();
-    let gpu_name = detected.gpus.first().map(|g| g.name.clone());
+    let needs_setup = !has_llama_cpu && !has_llama_vulkan && !has_llama_cuda;
+    let has_nvidia_gpu = detected
+        .gpus
+        .iter()
+        .any(|g| g.vendor.eq_ignore_ascii_case("NVIDIA"));
+    let has_any_gpu = !detected.gpus.is_empty();
+    let primary_gpu = detected.gpus.first();
+    let gpu_name = primary_gpu.map(|g| g.name.clone());
+    let gpu_vendor = primary_gpu.map(|g| g.vendor.clone());
     let local_model_count = count_local_models_fast(&paths.models_dir);
+
+    let llama_cpu_bytes = if has_llama_cpu {
+        crate::portable::dir_size_bytes(&paths.runtimes_dir.join("llama-cpu"))
+    } else {
+        0
+    };
+    let llama_vulkan_bytes = if has_llama_vulkan {
+        crate::portable::dir_size_bytes(&paths.runtimes_dir.join("llama-vulkan"))
+    } else {
+        0
+    };
+    let llama_cuda_bytes = if has_llama_cuda {
+        crate::portable::dir_size_bytes(&paths.runtimes_dir.join("llama-cuda"))
+    } else {
+        0
+    };
+    let sd_vulkan_bytes = if has_sd_vulkan {
+        crate::portable::dir_size_bytes(&paths.runtimes_dir.join("sd-vulkan"))
+    } else {
+        0
+    };
+    let sd_cuda_bytes = if has_sd_cuda {
+        crate::portable::dir_size_bytes(&paths.runtimes_dir.join("sd-cuda"))
+    } else {
+        0
+    };
 
     SetupStatus {
         needs_setup,
         has_llama_cpu,
+        has_llama_vulkan,
         has_llama_cuda,
+        has_sd_vulkan,
         has_sd_cuda,
+        llama_cpu_bytes,
+        llama_vulkan_bytes,
+        llama_cuda_bytes,
+        sd_vulkan_bytes,
+        sd_cuda_bytes,
         has_nvidia_gpu,
+        has_any_gpu,
         gpu_name,
+        gpu_vendor,
         local_model_count,
         portable_root: paths.pare_dir.to_string_lossy().to_string(),
     }
+}
+
+pub fn delete_runtime_engine(paths: &PortablePaths, engine_id: &str) -> Result<u64, String> {
+    let allowed = [
+        "llama-cpu",
+        "llama-vulkan",
+        "llama-cuda",
+        "sd-vulkan",
+        "sd-cuda",
+    ];
+    if !allowed.contains(&engine_id) {
+        return Err(format!("Unsupported engine id: {engine_id}"));
+    }
+    let dir = paths.runtimes_dir.join(engine_id);
+    if !dir.exists() {
+        return Ok(0);
+    }
+    let freed = crate::portable::dir_size_bytes(&dir);
+    fs::remove_dir_all(&dir)
+        .map_err(|e| format!("Failed deleting engine '{engine_id}': {e}"))?;
+    Ok(freed)
 }
 
 fn is_supported_archive(name_lower: &str) -> bool {
@@ -217,6 +304,14 @@ where
 
 pub fn pick_llama_cpu_asset(assets: &[GhAsset]) -> Option<GhAsset> {
     find_preferred_asset(assets, |l| l.contains("bin-win-cpu-x64"))
+}
+
+pub fn pick_llama_vulkan_asset(assets: &[GhAsset]) -> Option<GhAsset> {
+    find_preferred_asset(assets, |l| l.contains("bin-win-vulkan") && l.contains("x64"))
+}
+
+pub fn pick_sd_vulkan_asset(assets: &[GhAsset]) -> Option<GhAsset> {
+    find_preferred_asset(assets, |l| l.contains("bin-win-vulkan") && l.contains("x64"))
 }
 
 pub fn pick_llama_cuda_assets(assets: &[GhAsset]) -> Option<(GhAsset, Option<GhAsset>)> {
@@ -280,6 +375,24 @@ pub fn pick_sd_cuda_assets(assets: &[GhAsset]) -> Option<(GhAsset, Option<GhAsse
 pub fn find_llama_cpu_in_releases(releases: &[GhRelease]) -> Option<(String, GhAsset)> {
     for rel in releases.iter().filter(|r| !r.draft) {
         if let Some(asset) = pick_llama_cpu_asset(&rel.assets) {
+            return Some((rel.tag_name.clone(), asset));
+        }
+    }
+    None
+}
+
+pub fn find_llama_vulkan_in_releases(releases: &[GhRelease]) -> Option<(String, GhAsset)> {
+    for rel in releases.iter().filter(|r| !r.draft) {
+        if let Some(asset) = pick_llama_vulkan_asset(&rel.assets) {
+            return Some((rel.tag_name.clone(), asset));
+        }
+    }
+    None
+}
+
+pub fn find_sd_vulkan_in_releases(releases: &[GhRelease]) -> Option<(String, GhAsset)> {
+    for rel in releases.iter().filter(|r| !r.draft) {
+        if let Some(asset) = pick_sd_vulkan_asset(&rel.assets) {
             return Some((rel.tag_name.clone(), asset));
         }
     }
@@ -538,7 +651,9 @@ pub async fn run_full_setup(
     let _ = paths.ensure_dirs();
 
     let total_steps = (options.install_llama_cpu as usize)
+        + (options.install_llama_vulkan as usize)
         + (options.install_llama_cuda as usize)
+        + (options.install_sd_vulkan as usize)
         + (options.install_sd_cuda as usize)
         + (options.starter_model.is_some() as usize);
 
@@ -548,13 +663,23 @@ pub async fn run_full_setup(
 
     let mut step_index = 0usize;
     let mut installed_cpu = false;
+    let mut installed_vulkan = false;
     let mut installed_cuda = false;
+    let mut installed_sd_vulkan = false;
     let mut installed_sd = false;
     let mut installed_model = false;
 
-    let need_llama_release = options.install_llama_cpu || options.install_llama_cuda;
+    let need_llama_release =
+        options.install_llama_cpu || options.install_llama_vulkan || options.install_llama_cuda;
     let llama_releases = if need_llama_release {
         fetch_github_releases(&manager.client, "ggml-org/llama.cpp").await?
+    } else {
+        Vec::new()
+    };
+
+    let need_sd_release = options.install_sd_vulkan || options.install_sd_cuda;
+    let sd_releases = if need_sd_release {
+        fetch_github_releases(&manager.client, "leejet/stable-diffusion.cpp").await?
     } else {
         Vec::new()
     };
@@ -596,6 +721,45 @@ pub async fn run_full_setup(
             .map_err(|e| e.to_string())??;
         let _ = tokio::fs::remove_file(&zip_path).await;
         installed_cpu = true;
+    }
+
+    if options.install_llama_vulkan {
+        step_index += 1;
+        let (tag, asset) = find_llama_vulkan_in_releases(&llama_releases).ok_or_else(|| {
+            format!(
+                "Could not find Windows Vulkan binary in recent llama.cpp releases (checked: {})",
+                summarize_release_tags(&llama_releases)
+            )
+        })?;
+
+        let _ = channel.send(SetupProgressEvent::Stage {
+            step_index,
+            total_steps,
+            label: "Installing Universal GPU Engine (Vulkan)".to_string(),
+            detail: format!("Downloading llama.cpp {tag} (Vulkan)"),
+        });
+
+        let zip_path = paths.temp_dir.join(&asset.name);
+        download_to_file(
+            &manager.client,
+            &asset.browser_download_url,
+            &zip_path,
+            &asset.name,
+            &manager.cancel_flag,
+            &channel,
+        )
+        .await?;
+
+        let _ = channel.send(SetupProgressEvent::Extracting {
+            label: "Extracting Vulkan engine to .pare/runtimes/llama-vulkan/...".to_string(),
+        });
+        let dest = paths.runtimes_dir.join("llama-vulkan");
+        let zp = zip_path.clone();
+        tokio::task::spawn_blocking(move || extract_zip_sync(&zp, &dest, "llama-server.exe"))
+            .await
+            .map_err(|e| e.to_string())??;
+        let _ = tokio::fs::remove_file(&zip_path).await;
+        installed_vulkan = true;
     }
 
     if options.install_llama_cuda {
@@ -662,10 +826,48 @@ pub async fn run_full_setup(
         installed_cuda = true;
     }
 
+    if options.install_sd_vulkan {
+        step_index += 1;
+        let (tag, sd_vk) = find_sd_vulkan_in_releases(&sd_releases).ok_or_else(|| {
+            format!(
+                "Could not find Windows Vulkan binary in recent stable-diffusion.cpp releases (checked: {})",
+                summarize_release_tags(&sd_releases)
+            )
+        })?;
+
+        let _ = channel.send(SetupProgressEvent::Stage {
+            step_index,
+            total_steps,
+            label: "Installing Image Creator Engine (Vulkan)".to_string(),
+            detail: format!("Downloading stable-diffusion.cpp {tag} (Vulkan)"),
+        });
+
+        let dest = paths.runtimes_dir.join("sd-vulkan");
+        let sd_zip = paths.temp_dir.join(&sd_vk.name);
+        download_to_file(
+            &manager.client,
+            &sd_vk.browser_download_url,
+            &sd_zip,
+            &sd_vk.name,
+            &manager.cancel_flag,
+            &channel,
+        )
+        .await?;
+
+        let _ = channel.send(SetupProgressEvent::Extracting {
+            label: "Extracting Image Vulkan engine to .pare/runtimes/sd-vulkan/...".to_string(),
+        });
+        let sz = sd_zip.clone();
+        let d1 = dest.clone();
+        tokio::task::spawn_blocking(move || extract_zip_sync(&sz, &d1, "sd-server.exe"))
+            .await
+            .map_err(|e| e.to_string())??;
+        let _ = tokio::fs::remove_file(&sd_zip).await;
+        installed_sd_vulkan = true;
+    }
+
     if options.install_sd_cuda {
         step_index += 1;
-        let sd_releases =
-            fetch_github_releases(&manager.client, "leejet/stable-diffusion.cpp").await?;
         let (tag, sd_main, sd_cudart) =
             find_sd_cuda_in_releases(&sd_releases).ok_or_else(|| {
                 format!(
@@ -791,7 +993,9 @@ pub async fn run_full_setup(
 
     let _ = channel.send(SetupProgressEvent::Completed {
         installed_cpu,
+        installed_vulkan,
         installed_cuda,
+        installed_sd_vulkan,
         installed_sd,
         installed_model,
     });
@@ -908,6 +1112,26 @@ mod tests {
         assert_eq!(tag, "master-1228-22b3fe8");
         assert_eq!(sd.name, "sd-master-22b3fe8-bin-win-cuda12-x64.zip");
         assert_eq!(cu.expect("cudart").name, "cudart-sd-bin-win-cu12-x64.zip");
+
+        let (vk_tag, sd_vk) = find_sd_vulkan_in_releases(&releases).expect("sd vulkan release");
+        assert_eq!(vk_tag, "master-1228-22b3fe8");
+        assert_eq!(sd_vk.name, "sd-master-22b3fe8-bin-win-vulkan-x64.zip");
+    }
+
+    #[test]
+    fn picks_llama_vulkan_in_releases() {
+        let releases = vec![GhRelease {
+            tag_name: "b13526".to_string(),
+            draft: false,
+            assets: vec![
+                mock_asset("llama-b13526-bin-win-cpu-x64.zip"),
+                mock_asset("llama-b13526-bin-win-vulkan-x64.zip"),
+                mock_asset("llama-b13526-bin-win-cuda-12.4-x64.zip"),
+            ],
+        }];
+        let (tag, vk) = find_llama_vulkan_in_releases(&releases).expect("llama vulkan");
+        assert_eq!(tag, "b13526");
+        assert_eq!(vk.name, "llama-b13526-bin-win-vulkan-x64.zip");
     }
 
     #[test]
@@ -919,7 +1143,29 @@ mod tests {
         let status = check_setup_status(&paths, &det);
         assert!(status.needs_setup);
         assert!(!status.has_llama_cpu);
+        assert!(!status.has_llama_vulkan);
         assert!(!status.has_llama_cuda);
+        assert!(!status.has_sd_vulkan);
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn deletes_allowed_runtime_engine_and_rejects_traversal() {
+        let temp_root = std::env::temp_dir().join(format!("pare_del_eng_{}", uuid::Uuid::new_v4()));
+        let paths = PortablePaths::from_root(temp_root.clone());
+        paths.ensure_dirs().expect("dirs");
+
+        let eng_dir = paths.runtimes_dir.join("llama-vulkan");
+        fs::create_dir_all(&eng_dir).unwrap();
+        fs::write(eng_dir.join("llama-server.exe"), b"binary-bytes").unwrap();
+
+        let freed = delete_runtime_engine(&paths, "llama-vulkan").expect("delete ok");
+        assert!(freed >= 12);
+        assert!(!eng_dir.exists());
+
+        assert!(delete_runtime_engine(&paths, "../models").is_err());
+        assert!(delete_runtime_engine(&paths, "unknown").is_err());
+
         let _ = fs::remove_dir_all(&temp_root);
     }
 }

@@ -12,11 +12,14 @@ import type {
   GeneratedImageRecord,
   HardwareConfig,
   HardwareSnapshot,
+  ImageGenProgress,
   IsolationStatus,
+  LightboxImageItem,
   LocalLora,
   LocalModel,
   RuntimeStatus,
   SetupStatus,
+  ThemePreference,
   UpdateDownloadState,
   UpdateInfo,
   WebSearchResult,
@@ -30,9 +33,12 @@ export interface BootstrapStatus {
 }
 
 interface PareState {
-  theme: "light" | "dark";
-  setTheme: (theme: "light" | "dark") => void;
+  theme: ThemePreference;
+  setTheme: (theme: ThemePreference) => void;
   toggleTheme: () => void;
+  lightbox: { images: LightboxImageItem[]; index: number } | null;
+  openLightbox: (images: LightboxImageItem[], index?: number) => void;
+  closeLightbox: () => void;
   tab: AppTab;
   setTab: (tab: AppTab) => void;
   modelsSubTab: "local" | "loras" | "discover";
@@ -83,6 +89,14 @@ interface PareState {
 
   generatedImages: GeneratedImageRecord[];
   isGeneratingImage: boolean;
+  imageGenProgress: ImageGenProgress | null;
+  importingFiles: {
+    filename: string;
+    fileIndex: number;
+    totalFiles: number;
+    copiedBytes: number;
+    totalBytes: number;
+  } | null;
 
   chatParams: ChatGenParams;
   setChatParams: (partial: Partial<ChatGenParams>) => void;
@@ -92,8 +106,12 @@ interface PareState {
 
   setupStatus: SetupStatus | null;
   setupWizardOpen: boolean;
+  refreshingEngines: boolean;
   setSetupWizardOpen: (open: boolean) => void;
   refreshAfterSetup: () => Promise<void>;
+  refreshEnginesAndHardware: () => Promise<void>;
+  deleteEngine: (engineId: string) => Promise<void>;
+  importLocalFiles: (targetKind: "model" | "lora") => Promise<void>;
 
   appVersion: string;
   appSettings: AppSettings;
@@ -180,6 +198,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   default_web_search: true,
   default_reasoning_effort: "low",
   clear_cache_on_exit: true,
+  auto_benchmark_drive: true,
   skipped_version: null,
 };
 
@@ -209,10 +228,31 @@ function estimateLoadSecs(
   return { estSecs, readMbps: measured };
 }
 
-function readInitialTheme(): "light" | "dark" {
+export function resolveAppliedTheme(pref: ThemePreference): "light" | "dark" {
+  if (pref === "dark") return "dark";
+  if (pref === "system") {
+    try {
+      if (
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches
+      ) {
+        return "dark";
+      }
+    } catch {
+      // ignore matchMedia errors
+    }
+    return "light";
+  }
+  return "light";
+}
+
+function readInitialTheme(): ThemePreference {
   try {
     if (typeof window !== "undefined" && window.localStorage) {
-      return window.localStorage.getItem("pare-theme") === "dark" ? "dark" : "light";
+      const raw = window.localStorage.getItem("pare-theme");
+      if (raw === "dark" || raw === "system" || raw === "light") {
+        return raw;
+      }
     }
   } catch {
     // ignore storage errors
@@ -220,13 +260,13 @@ function readInitialTheme(): "light" | "dark" {
   return "light";
 }
 
-function applyThemeToDom(theme: "light" | "dark") {
+function applyThemeToDom(theme: ThemePreference) {
   try {
     if (typeof window !== "undefined" && window.localStorage) {
       window.localStorage.setItem("pare-theme", theme);
     }
     if (typeof document !== "undefined") {
-      document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.theme = resolveAppliedTheme(theme);
     }
   } catch {
     // ignore storage errors
@@ -240,10 +280,19 @@ export const usePareStore = create<PareState>((set, get) => ({
     set({ theme });
   },
   toggleTheme: () => {
-    const next = get().theme === "light" ? "dark" : "light";
+    const cur = get().theme;
+    const next: ThemePreference =
+      cur === "light" ? "dark" : cur === "dark" ? "system" : "light";
     applyThemeToDom(next);
     set({ theme: next });
   },
+  lightbox: null,
+  openLightbox: (images, index = 0) => {
+    if (!images.length) return;
+    const clamped = Math.max(0, Math.min(images.length - 1, index));
+    set({ lightbox: { images, index: clamped } });
+  },
+  closeLightbox: () => set({ lightbox: null }),
   tab: "chat",
   setTab: (tab) => set({ tab }),
   modelsSubTab: "local",
@@ -297,6 +346,8 @@ export const usePareStore = create<PareState>((set, get) => ({
 
   generatedImages: [],
   isGeneratingImage: false,
+  imageGenProgress: null,
+  importingFiles: null,
 
   chatParams: {
     temperature: 0.7,
@@ -315,9 +366,10 @@ export const usePareStore = create<PareState>((set, get) => ({
 
   setupStatus: null,
   setupWizardOpen: false,
+  refreshingEngines: false,
   setSetupWizardOpen: (open) => set({ setupWizardOpen: open }),
 
-  appVersion: "1.0.0",
+  appVersion: "1.1.0",
   appSettings: DEFAULT_APP_SETTINGS,
   updateInfo: null,
   checkingUpdates: false,
@@ -427,9 +479,20 @@ export const usePareStore = create<PareState>((set, get) => ({
       if (appSettings.auto_check_updates) {
         void get().checkForUpdates(true);
       }
-      if (get().hardware && get().hardware?.detected.drive_read_mbps === null && !get().runtimeLoading) {
-        void get().benchmarkDrive();
-      }
+      // Delay auto-benchmark briefly so startup UI settles before measuring 3-pass read speed.
+      setTimeout(() => {
+        const s = get();
+        if (
+          s.appSettings.auto_benchmark_drive &&
+          s.hardware?.detected.drive_read_mbps === null &&
+          !s.runtimeLoading &&
+          !s.isGenerating &&
+          !s.isGeneratingImage &&
+          !s.driveBenchmarking
+        ) {
+          void s.benchmarkDrive();
+        }
+      }, 4500);
     } catch (e) {
       set({ errorBanner: String(e) });
     } finally {
@@ -464,12 +527,14 @@ export const usePareStore = create<PareState>((set, get) => ({
   refreshModelsAndCatalog: async () => {
     set({ rescanningModels: true });
     try {
-      const [localModels, localLoras, recommendations, setupStatus] = await Promise.all([
-        api.listLocalModels(),
-        api.listLocalLoras().catch(() => [] as LocalLora[]),
-        api.getHfRecommendations(),
-        api.getSetupStatus(),
-      ]);
+      const [localModels, localLoras, recommendations, setupStatus, hardware] =
+        await Promise.all([
+          api.listLocalModels(),
+          api.listLocalLoras().catch(() => [] as LocalLora[]),
+          api.getHfRecommendations(),
+          api.getSetupStatus(),
+          api.getHardwareSnapshot(),
+        ]);
       set((s) => ({
         localModels,
         localLoras,
@@ -478,9 +543,70 @@ export const usePareStore = create<PareState>((set, get) => ({
         ),
         recommendations,
         setupStatus,
+        hardware,
       }));
     } finally {
       set({ rescanningModels: false });
+    }
+  },
+
+  refreshEnginesAndHardware: async () => {
+    set({ refreshingEngines: true });
+    try {
+      const [setupStatus, hardware, runtime] = await Promise.all([
+        api.getSetupStatus(),
+        api.getHardwareSnapshot(),
+        api.getRuntimeStatus(),
+      ]);
+      set({ setupStatus, hardware, runtime });
+    } catch {
+      // ignore transient refresh errors
+    } finally {
+      set({ refreshingEngines: false });
+    }
+  },
+
+  deleteEngine: async (engineId) => {
+    set({ refreshingEngines: true, errorBanner: null });
+    try {
+      const setupStatus = await api.deleteRuntimeEngine(engineId);
+      const [hardware, runtime, localModels] = await Promise.all([
+        api.getHardwareSnapshot(),
+        api.getRuntimeStatus(),
+        api.listLocalModels(),
+      ]);
+      set({ setupStatus, hardware, runtime, localModels });
+    } catch (e) {
+      set({ errorBanner: String(e) });
+    } finally {
+      set({ refreshingEngines: false });
+    }
+  },
+
+  importLocalFiles: async (targetKind) => {
+    set({ errorBanner: null });
+    try {
+      const imported = await api.pickAndImportFiles(targetKind, (ev) => {
+        if (ev.event === "Progress") {
+          set({
+            importingFiles: {
+              filename: ev.data.filename,
+              fileIndex: ev.data.file_index,
+              totalFiles: ev.data.total_files,
+              copiedBytes: ev.data.copied_bytes,
+              totalBytes: ev.data.total_bytes,
+            },
+          });
+        } else if (ev.event === "Completed" || ev.event === "Cancelled") {
+          set({ importingFiles: null });
+        }
+      });
+      set({ importingFiles: null });
+      if (imported.length > 0) {
+        await get().refreshModelsAndCatalog();
+      }
+    } catch (e) {
+      set({ importingFiles: null, errorBanner: String(e) });
     }
   },
 
@@ -1084,26 +1210,59 @@ export const usePareStore = create<PareState>((set, get) => ({
   generateSdImage: async (req) => {
     const isIncognito = get().incognito;
     const activeLoras = get().selectedLoras;
-    set({ isGeneratingImage: true, errorBanner: null });
+    set({
+      isGeneratingImage: true,
+      errorBanner: null,
+      imageGenProgress: {
+        step: 0,
+        totalSteps: req.steps,
+        elapsedSecs: 0,
+        etaSecs: null,
+        secsPerStep: null,
+        phase: "preparing",
+      },
+    });
     try {
-      const rec = await api.generateImage({
-        ...req,
-        incognito: isIncognito,
-        loras: activeLoras,
-      });
+      const rec = await api.generateImage(
+        {
+          ...req,
+          incognito: isIncognito,
+          loras: activeLoras,
+        },
+        (ev) => {
+          if (ev.event === "Progress") {
+            set({
+              imageGenProgress: {
+                step: ev.data.step,
+                totalSteps: ev.data.total_steps,
+                elapsedSecs: ev.data.elapsed_secs,
+                etaSecs: ev.data.eta_secs,
+                secsPerStep: ev.data.secs_per_step,
+                phase: ev.data.phase,
+              },
+            });
+          }
+        }
+      );
       if (isIncognito) {
         set((s) => ({
           incognitoImages: s.incognito ? [rec, ...s.incognitoImages] : [],
           isGeneratingImage: false,
+          imageGenProgress: null,
         }));
       } else {
         set((s) => ({
           generatedImages: [rec, ...s.generatedImages],
           isGeneratingImage: false,
+          imageGenProgress: null,
         }));
       }
     } catch (e) {
-      set({ isGeneratingImage: false, errorBanner: String(e) });
+      set({
+        isGeneratingImage: false,
+        imageGenProgress: null,
+        errorBanner: String(e),
+      });
     }
   },
 

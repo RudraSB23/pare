@@ -1,5 +1,5 @@
 import {
-  Brain,
+  ArrowCounterClockwise,
   CheckCircle,
   CircleNotch,
   Detective,
@@ -18,10 +18,11 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { FitBadge } from "../components/FitBadge";
 import { MessageBubble } from "../components/MessageBubble";
-import { formatBytes } from "../lib/format";
+import { Select } from "../components/Select";
+import { formatBytes, formatMb } from "../lib/format";
 import { useLoadingEta } from "../lib/useLoadingEta";
 import { usePareStore } from "../store/usePareStore";
-import type { AttachedFile } from "../types/pare";
+import type { AttachedFile, HardwareConfig } from "../types/pare";
 
 const TEXT_EXTENSIONS = new Set([
   "txt", "md", "markdown", "json", "csv", "tsv", "py", "js", "jsx", "ts", "tsx",
@@ -45,7 +46,6 @@ export function ChatView() {
   const persistentMessages = usePareStore((s) => s.messages);
   const incognito = usePareStore((s) => s.incognito);
   const incognitoMessages = usePareStore((s) => s.incognitoMessages);
-  const toggleIncognito = usePareStore((s) => s.toggleIncognito);
   const burnIncognitoSession = usePareStore((s) => s.burnIncognitoSession);
   const isGenerating = usePareStore((s) => s.isGenerating);
   const streamingText = usePareStore((s) => s.streamingText);
@@ -60,6 +60,9 @@ export function ChatView() {
   const bootstrapStatus = usePareStore((s) => s.bootstrapStatus);
   const logs = usePareStore((s) => s.logs);
   const localModels = usePareStore((s) => s.localModels);
+  const hardware = usePareStore((s) => s.hardware);
+  const rescanningModels = usePareStore((s) => s.rescanningModels);
+  const refreshModelsAndCatalog = usePareStore((s) => s.refreshModelsAndCatalog);
   const chatParams = usePareStore((s) => s.chatParams);
   const setChatParams = usePareStore((s) => s.setChatParams);
   const setErrorBanner = usePareStore((s) => s.setErrorBanner);
@@ -71,12 +74,16 @@ export function ChatView() {
   const retryLastMessage = usePareStore((s) => s.retryLastMessage);
   const stopChat = usePareStore((s) => s.stopChat);
   const startLlm = usePareStore((s) => s.startLlm);
+  const stopEngine = usePareStore((s) => s.stopEngine);
+  const saveHardwareConfig = usePareStore((s) => s.saveHardwareConfig);
+  const openLightbox = usePareStore((s) => s.openLightbox);
   const openModelsDiscover = usePareStore((s) => s.openModelsDiscover);
 
   const [input, setInput] = useState("");
   const [attachedImages, setAttachedImages] = useState<string[]>([]);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   const [paramsOpen, setParamsOpen] = useState(false);
+  const [selectedModelPath, setSelectedModelPath] = useState<string>("");
 
   const llmReady =
     runtime.running &&
@@ -86,8 +93,29 @@ export function ChatView() {
   const isEngineLoading = runtimeLoading || (runtime.running && !runtime.ready);
   const loadEta = useLoadingEta();
   const llmModels = localModels.filter((m) => m.kind !== "image");
+  const activeModelPath =
+    selectedModelPath && llmModels.some((m) => m.path === selectedModelPath)
+      ? selectedModelPath
+      : runtime.engine === "llama" &&
+        runtime.model_path &&
+        llmModels.some((m) => m.path === runtime.model_path)
+      ? runtime.model_path
+      : llmModels[0]?.path || "";
+  const chosenModel = llmModels.find((m) => m.path === activeModelPath);
+  const chatBackendPref = hardware?.config.backend ?? "auto";
+  const hasLlamaCuda = Boolean(hardware?.detected.cuda_runtime_available);
+  const hasLlamaVulkan = Boolean(hardware?.detected.vulkan_runtime_available);
   const recentLogs = logs.slice(-4);
   const messages = incognito ? incognitoMessages : persistentMessages;
+
+  const handleChatBackendChange = async (val: string) => {
+    if (!hardware) return;
+    const next = val as HardwareConfig["backend"];
+    await saveHardwareConfig({ ...hardware.config, backend: next });
+    if (runtime.running && runtime.engine === "llama" && runtime.model_path) {
+      await startLlm(runtime.model_path);
+    }
+  };
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -176,8 +204,105 @@ export function ChatView() {
 
   return (
     <div className="flex h-full min-h-0">
-      {/* Left Conversation Sidebar */}
-      <aside className="w-[232px] shrink-0 bg-[var(--bg-panel)] border-r border-[var(--border-default)] flex flex-col">
+      {/* Left Conversation & Model Sidebar */}
+      <aside className="w-[264px] shrink-0 bg-[var(--bg-panel)] border-r border-[var(--border-default)] flex flex-col">
+        {/* Chat Model & Engine Selector */}
+        <div className="p-3 border-b border-[var(--border-default)] space-y-2.5">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="chat-model-select"
+              className="block text-[11px] font-medium text-[var(--text-secondary)]"
+            >
+              Chat model
+            </label>
+            <Select
+              id="chat-model-select"
+              ariaLabel="Chat model"
+              value={activeModelPath}
+              onChange={setSelectedModelPath}
+              options={llmModels.map((m) => ({
+                value: m.path,
+                label: m.name,
+                tag: m.kind === "vision" ? "Vision" : undefined,
+                meta: formatBytes(m.size_bytes + m.mmproj_size_bytes),
+              }))}
+              placeholder={
+                bootstrapping && llmModels.length === 0
+                  ? "Scanning drive..."
+                  : "No chat models"
+              }
+              disabled={bootstrapping || isEngineLoading || llmModels.length === 0}
+              buttonClassName="!h-8 !text-xs"
+              menuWidthClass="w-72"
+            />
+          </div>
+
+          {chosenModel && (
+            <div className="flex items-center justify-between gap-2">
+              <FitBadge fit={chosenModel.fit} compact />
+              {isEngineLoading ? (
+                <button
+                  onClick={stopEngine}
+                  className="h-7 px-2.5 rounded-md bg-[var(--status-warn-soft)] border border-[var(--status-warn-border)] text-[var(--status-warn-text)] text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <CircleNotch size={11} className="animate-spin" />
+                  Cancel
+                </button>
+              ) : llmReady && runtime.model_path === chosenModel.path ? (
+                <button
+                  onClick={stopEngine}
+                  className="h-7 px-2.5 rounded-md bg-[var(--status-err-soft)] border border-[var(--status-err-border)] text-[var(--status-err-text)] text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Stop size={11} weight="fill" />
+                  Stop
+                </button>
+              ) : (
+                <button
+                  onClick={() => startLlm(chosenModel.path)}
+                  disabled={runtimeLoading}
+                  className="h-7 px-2.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50 transition-colors duration-150"
+                >
+                  <Play size={10} weight="fill" />
+                  {llmReady ? "Switch" : "Start"}
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-1">
+            <label
+              htmlFor="chat-engine-select"
+              className="block text-[11px] font-medium text-[var(--text-secondary)]"
+            >
+              Chat engine
+            </label>
+            <Select
+              id="chat-engine-select"
+              ariaLabel="Chat engine"
+              value={chatBackendPref}
+              onChange={handleChatBackendChange}
+              disabled={isEngineLoading || isGenerating}
+              buttonClassName="!h-8 !text-xs"
+              options={[
+                { value: "auto", label: "Automatic (best)" },
+                {
+                  value: "cuda",
+                  label: hasLlamaCuda ? "NVIDIA CUDA" : "NVIDIA CUDA (missing)",
+                  disabled: !hasLlamaCuda,
+                },
+                {
+                  value: "vulkan",
+                  label: hasLlamaVulkan
+                    ? "Universal Vulkan"
+                    : "Universal Vulkan (missing)",
+                  disabled: !hasLlamaVulkan,
+                },
+                { value: "cpu", label: "CPU only" },
+              ]}
+            />
+          </div>
+        </div>
+
         {incognito ? (
           <div className="p-3.5 space-y-3">
             <div className="space-y-1.5 text-xs">
@@ -189,7 +314,7 @@ export function ChatView() {
                 Chats stay in RAM only. Nothing writes to your USB drive or this PC.
               </p>
             </div>
-            <div className="pt-2 border-t border-[var(--border-soft)] space-y-1">
+            <div className="pt-2 border-t border-[var(--border-soft)]">
               <button
                 onClick={burnIncognitoSession}
                 className="w-full h-8 px-2.5 rounded-md hover:bg-[var(--status-err-soft)] text-xs font-medium text-[var(--status-err-text)] flex items-center gap-2 cursor-pointer transition-colors duration-150"
@@ -197,30 +322,17 @@ export function ChatView() {
                 <Flame size={13} weight="fill" />
                 Clear session now
               </button>
-              <button
-                onClick={toggleIncognito}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-[var(--bg-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer transition-colors duration-150"
-              >
-                Exit incognito
-              </button>
             </div>
           </div>
         ) : (
           <>
-            <div className="p-2 border-b border-[var(--border-soft)] space-y-0.5">
+            <div className="p-2 border-b border-[var(--border-soft)]">
               <button
                 onClick={newConversation}
                 className="w-full h-8 px-2.5 rounded-md hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 cursor-pointer transition-colors duration-150"
               >
                 <Plus size={14} weight="bold" className="text-[var(--accent)]" />
                 New chat
-              </button>
-              <button
-                onClick={toggleIncognito}
-                className="w-full h-8 px-2.5 rounded-md hover:bg-[var(--bg-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-2 cursor-pointer transition-colors duration-150"
-              >
-                <Detective size={14} className="text-[var(--text-muted)]" />
-                Incognito chat
               </button>
             </div>
 
@@ -449,12 +561,33 @@ export function ChatView() {
               <div className="my-auto py-8 flex items-center justify-center">
                 <div className="max-w-lg w-full bg-[var(--bg-card)] border border-[var(--border-default)] rounded-xl p-6 space-y-5">
                   <div className="space-y-1.5">
-                    <h2 className="text-[22px] font-normal tracking-[-0.015em] leading-snug text-[var(--text-primary)]">
-                      Pick an AI model on your drive
-                    </h2>
+                    <div className="flex items-start justify-between gap-3">
+                      <h2 className="text-[22px] font-normal tracking-[-0.015em] leading-snug text-[var(--text-primary)]">
+                        Pick an AI model on your drive
+                      </h2>
+                      <button
+                        onClick={() => refreshModelsAndCatalog()}
+                        disabled={rescanningModels}
+                        title="Recheck free RAM and VRAM budget"
+                        className="shrink-0 h-7 px-2.5 rounded-lg bg-[var(--bg-panel)] hover:bg-[var(--bg-subtle)] border border-[var(--border-default)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors duration-150"
+                      >
+                        <ArrowCounterClockwise
+                          size={12}
+                          className={rescanningModels ? "animate-spin text-[var(--accent)]" : ""}
+                        />
+                        {rescanningModels ? "Checking..." : "Refresh"}
+                      </button>
+                    </div>
                     <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                       Runs locally on this computer without installing software or leaving traces behind.
                     </p>
+                    {hardware && (
+                      <div className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] pt-0.5">
+                        {hardware.effective.active_backend !== "cpu"
+                          ? `Live budget: ${formatMb(hardware.effective.vram_free_mb)} free VRAM · ${formatMb(hardware.effective.ram_available_mb)} free RAM`
+                          : `Live budget: ${formatMb(hardware.effective.ram_available_mb)} free RAM (CPU)`}
+                      </div>
+                    )}
                   </div>
 
                   {llmModels.length > 0 ? (
@@ -584,11 +717,27 @@ export function ChatView() {
                 <div className="flex flex-wrap gap-2 items-center pb-2">
                   {attachedImages.map((src, i) => (
                     <div key={`img-${i}`} className="relative group">
-                      <img
-                        src={src}
-                        alt="Pasted preview"
-                        className="h-14 w-14 object-cover rounded-lg border border-[var(--border-default)]"
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openLightbox(
+                            attachedImages.map((imgSrc, idx) => ({
+                              src: imgSrc,
+                              alt: `Attachment ${idx + 1}`,
+                              filename: `attachment-${idx + 1}.png`,
+                            })),
+                            i
+                          )
+                        }
+                        aria-label={`Preview attached image ${i + 1}`}
+                        className="block rounded-lg overflow-hidden border border-[var(--border-default)] cursor-zoom-in"
+                      >
+                        <img
+                          src={src}
+                          alt={`Pasted preview ${i + 1}`}
+                          className="h-14 w-14 object-cover"
+                        />
+                      </button>
                       <button
                         onClick={() =>
                           setAttachedImages((prev) =>
@@ -647,7 +796,7 @@ export function ChatView() {
                     : "Ask anything, paste files (Ctrl+V), or paste a link..."
                   : isEngineLoading
                   ? "Loading AI model into memory, please wait..."
-                  : "Start an AI model from the top bar first..."
+                  : "Start a chat model from the left panel first..."
               }
               disabled={!llmReady}
               rows={2}
@@ -708,10 +857,18 @@ export function ChatView() {
 
                 <button
                   onClick={() => setParamsOpen((v) => !v)}
-                  title="Adjust thinking depth and reply behavior"
-                  className="h-7 px-2 rounded-md hover:bg-[var(--bg-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
+                  title="Adjust thinking depth and reply settings"
+                  aria-label="Toggle chat settings"
+                  className={`h-7 px-2 rounded-md text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150 ${
+                    paramsOpen
+                      ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] font-medium"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                  }`}
                 >
-                  <Brain size={14} className="text-[var(--text-muted)]" />
+                  <SlidersHorizontal
+                    size={14}
+                    className={paramsOpen ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}
+                  />
                   <span className="capitalize">
                     Thinking: {chatParams.reasoning_effort}
                   </span>
@@ -719,19 +876,6 @@ export function ChatView() {
               </div>
 
               <div className="flex items-center gap-1.5 ml-auto">
-                <button
-                  onClick={() => setParamsOpen((v) => !v)}
-                  title="AI behavior and reply settings"
-                  aria-label="Toggle chat settings"
-                  className={`h-7 w-7 rounded-md flex items-center justify-center cursor-pointer transition-colors duration-150 ${
-                    paramsOpen
-                      ? "bg-[var(--bg-subtle)] text-[var(--accent)]"
-                      : "text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <SlidersHorizontal size={15} />
-                </button>
-
                 {isGenerating ? (
                   <button
                     onClick={stopChat}

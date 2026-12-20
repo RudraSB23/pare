@@ -4,8 +4,36 @@ use crate::hardware::{EffectiveHardware, HardwareConfig};
 use crate::portable::PortablePaths;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
+use tauri::ipc::Channel;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "event", content = "data")]
+pub enum ImportProgressEvent {
+    Started {
+        total_files: usize,
+    },
+    Progress {
+        filename: String,
+        file_index: usize,
+        total_files: usize,
+        copied_bytes: u64,
+        total_bytes: u64,
+    },
+    Completed {
+        imported_files: Vec<String>,
+    },
+    Cancelled,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -370,6 +398,226 @@ pub fn delete_local_lora_file(paths: &PortablePaths, lora_path: &str) -> Result<
     Ok(())
 }
 
+pub fn resolve_import_destination(
+    paths: &PortablePaths,
+    src_path: &Path,
+    target_kind: &str,
+) -> Result<PathBuf, String> {
+    let filename = src_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "Invalid source filename".to_string())?;
+    let ext = src_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let lower = filename.to_lowercase();
+
+    if target_kind == "lora" {
+        if !matches!(ext.as_str(), "safetensors" | "ckpt" | "pt" | "gguf") {
+            return Err(format!(
+                "Unsupported LoRA file type '.{ext}'. Use .safetensors, .ckpt, .pt, or .gguf."
+            ));
+        }
+        return Ok(paths.models_dir.join("loras").join(filename));
+    }
+
+    if !matches!(ext.as_str(), "gguf" | "safetensors" | "ckpt") {
+        return Err(format!(
+            "Unsupported model file type '.{ext}'. Use .gguf, .safetensors, or .ckpt."
+        ));
+    }
+
+    if lower.contains("mmproj") {
+        return Ok(paths.models_dir.join("mmproj").join(filename));
+    }
+
+    if ext == "safetensors" || ext == "ckpt" {
+        return Ok(paths.models_dir.join("image").join(filename));
+    }
+
+    // GGUF routing: check header for mmproj, or filename hints for diffusion GGUFs
+    if let Ok(meta) = parse_gguf_header(src_path) {
+        if meta.is_mmproj {
+            return Ok(paths.models_dir.join("mmproj").join(filename));
+        }
+    }
+
+    let image_hints = [
+        "sdxl",
+        "flux",
+        "sd3",
+        "stable-diffusion",
+        "dreamshaper",
+        "sd15",
+        "sd_xl",
+    ];
+    if image_hints.iter().any(|h| lower.contains(h)) {
+        return Ok(paths.models_dir.join("image").join(filename));
+    }
+
+    Ok(paths.models_dir.join("text").join(filename))
+}
+
+pub fn pick_files_native_windows(target_kind: &str) -> Result<Vec<PathBuf>, String> {
+    #[cfg(windows)]
+    {
+        let (title, filter) = if target_kind == "lora" {
+            (
+                "Select LoRA Add-on Files",
+                "LoRA Files (*.safetensors;*.ckpt;*.pt;*.gguf)|*.safetensors;*.ckpt;*.pt;*.gguf|All Files (*.*)|*.*",
+            )
+        } else {
+            (
+                "Select AI Model Files",
+                "AI Model Files (*.gguf;*.safetensors;*.ckpt)|*.gguf;*.safetensors;*.ckpt|All Files (*.*)|*.*",
+            )
+        };
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             $dlg = New-Object System.Windows.Forms.OpenFileDialog; \
+             $dlg.Multiselect = $true; \
+             $dlg.Title = '{title}'; \
+             $dlg.Filter = '{filter}'; \
+             $dlg.RestoreDirectory = $true; \
+             $top = New-Object System.Windows.Forms.Form; \
+             $top.TopMost = $true; \
+             if ($dlg.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+               $dlg.FileNames | ForEach-Object {{ Write-Output $_ }} \
+             }} \
+             $top.Dispose()"
+        );
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-STA", "-Command", &script]);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Failed opening file picker: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("File picker error: {err}"));
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let files = stdout
+            .lines()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .map(PathBuf::from)
+            .collect();
+        return Ok(files);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target_kind;
+        Ok(Vec::new())
+    }
+}
+
+pub fn import_files_streaming(
+    paths: &PortablePaths,
+    sources: &[PathBuf],
+    target_kind: &str,
+    channel: &Channel<ImportProgressEvent>,
+) -> Result<Vec<String>, String> {
+    let total_files = sources.len();
+    let _ = channel.send(ImportProgressEvent::Started { total_files });
+    let mut imported = Vec::with_capacity(total_files);
+    let mut buf = vec![0u8; 4 * 1024 * 1024]; // 4 MiB chunks
+
+    for (idx, src) in sources.iter().enumerate() {
+        if !src.is_file() {
+            return Err(format!("Source file not found: {}", src.display()));
+        }
+        let dest = resolve_import_destination(paths, src, target_kind)?;
+        let filename = dest
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("file")
+            .to_string();
+
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed creating destination folder: {e}"))?;
+        }
+
+        // Skip self-copy if the user picked a file already inside the exact destination
+        if let (Ok(cs), Ok(cd)) = (fs::canonicalize(src), fs::canonicalize(&dest)) {
+            if cs == cd {
+                imported.push(filename);
+                continue;
+            }
+        }
+
+        let total_bytes = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+        let part_path = dest.with_file_name(format!("{filename}.part"));
+        let mut reader =
+            File::open(src).map_err(|e| format!("Failed opening {}: {e}", src.display()))?;
+        let mut writer = File::create(&part_path)
+            .map_err(|e| format!("Failed creating {}: {e}", part_path.display()))?;
+
+        let mut copied: u64 = 0;
+        let mut last_emit = Instant::now();
+        let _ = channel.send(ImportProgressEvent::Progress {
+            filename: filename.clone(),
+            file_index: idx + 1,
+            total_files,
+            copied_bytes: 0,
+            total_bytes,
+        });
+
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| {
+                    let _ = fs::remove_file(&part_path);
+                    format!("Read error copying {filename}: {e}")
+                })?;
+            if n == 0 {
+                break;
+            }
+            writer.write_all(&buf[..n]).map_err(|e| {
+                let _ = fs::remove_file(&part_path);
+                format!("Write error copying {filename}: {e}")
+            })?;
+            copied += n as u64;
+
+            if last_emit.elapsed().as_millis() >= 120 {
+                let _ = channel.send(ImportProgressEvent::Progress {
+                    filename: filename.clone(),
+                    file_index: idx + 1,
+                    total_files,
+                    copied_bytes: copied,
+                    total_bytes,
+                });
+                last_emit = Instant::now();
+            }
+        }
+        writer.flush().map_err(|e| e.to_string())?;
+        drop(writer);
+
+        if dest.exists() {
+            let _ = fs::remove_file(&dest);
+        }
+        fs::rename(&part_path, &dest)
+            .map_err(|e| format!("Failed finalizing {filename}: {e}"))?;
+
+        let _ = channel.send(ImportProgressEvent::Progress {
+            filename: filename.clone(),
+            file_index: idx + 1,
+            total_files,
+            copied_bytes: total_bytes.max(copied),
+            total_bytes: total_bytes.max(copied),
+        });
+        imported.push(filename);
+    }
+
+    let _ = channel.send(ImportProgressEvent::Completed {
+        imported_files: imported.clone(),
+    });
+    Ok(imported)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,5 +710,45 @@ mod tests {
         assert!(!lora_file.exists());
 
         let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn resolves_import_destinations_by_kind_and_extension() {
+        let temp_root = std::env::temp_dir().join(format!("pare_import_{}", uuid::Uuid::new_v4()));
+        let paths = PortablePaths::from_root(temp_root.clone());
+
+        let lora = resolve_import_destination(
+            &paths,
+            Path::new("C:/dl/anime_sdxl.safetensors"),
+            "lora",
+        )
+        .expect("lora dest");
+        assert!(lora.ends_with("models/loras/anime_sdxl.safetensors"));
+
+        let mmproj = resolve_import_destination(
+            &paths,
+            Path::new("C:/dl/mmproj-gemma-f16.gguf"),
+            "model",
+        )
+        .expect("mmproj dest");
+        assert!(mmproj.ends_with("models/mmproj/mmproj-gemma-f16.gguf"));
+
+        let img = resolve_import_destination(
+            &paths,
+            Path::new("C:/dl/sd_xl_turbo.safetensors"),
+            "model",
+        )
+        .expect("image dest");
+        assert!(img.ends_with("models/image/sd_xl_turbo.safetensors"));
+
+        let txt = resolve_import_destination(
+            &paths,
+            Path::new("C:/dl/Qwen2.5-3B-Q4_K_M.gguf"),
+            "model",
+        )
+        .expect("text dest");
+        assert!(txt.ends_with("models/text/Qwen2.5-3B-Q4_K_M.gguf"));
+
+        assert!(resolve_import_destination(&paths, Path::new("C:/dl/notes.txt"), "model").is_err());
     }
 }

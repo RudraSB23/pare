@@ -1,5 +1,13 @@
-import { CheckCircle, Eject, ShieldCheck, Trash, X } from "@phosphor-icons/react";
-import { useState } from "react";
+import {
+  CheckCircle,
+  CircleNotch,
+  Eject,
+  ShieldCheck,
+  Trash,
+  WarningCircle,
+  X,
+} from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
 import { formatBytes } from "../lib/format";
 import { api } from "../lib/tauri";
 import { usePareStore } from "../store/usePareStore";
@@ -13,21 +21,56 @@ export function SafeEjectModal() {
 
   const [wipeCaches, setWipeCaches] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [report, setReport] = useState<SafeEjectReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setReport(null);
+      setError(null);
+      setBusy(false);
+      setClosing(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy && !closing) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, busy, closing, setOpen]);
 
   if (!open) return null;
 
   const handlePrepare = async () => {
     setBusy(true);
+    setError(null);
     try {
       const res = await api.safeEjectPrepare(wipeCaches);
+      await refreshTelemetry().catch(() => {});
       setReport(res);
-      await refreshTelemetry();
-      setTimeout(() => {
-        api.quitApp();
-      }, 1200);
+    } catch (e) {
+      setError(String(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleExitApp = async () => {
+    setClosing(true);
+    setError(null);
+    try {
+      await api.quitApp();
+    } catch (e) {
+      setError(
+        `Could not exit automatically (${String(e)}). Please close the window manually.`
+      );
+      setClosing(false);
     }
   };
 
@@ -35,6 +78,11 @@ export function SafeEjectModal() {
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ backgroundColor: "var(--backdrop)" }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy && !closing) {
+          setOpen(false);
+        }
+      }}
     >
       <div
         role="dialog"
@@ -52,19 +100,31 @@ export function SafeEjectModal() {
               Safe unplug & privacy check
             </h2>
           </div>
-          <button
-            onClick={() => {
-              setReport(null);
-              setOpen(false);
-            }}
-            aria-label="Close Safe Unplug modal"
-            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer p-1 rounded-md"
-          >
-            <X size={15} />
-          </button>
+          {!busy && !closing && (
+            <button
+              onClick={() => setOpen(false)}
+              aria-label="Close Safe Unplug modal"
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer p-1 rounded-md"
+            >
+              <X size={15} />
+            </button>
+          )}
         </div>
 
         <div className="p-5 space-y-4 text-xs">
+          {error && (
+            <div
+              role="alert"
+              className="p-3 rounded-lg bg-[var(--status-err-soft)] border border-[var(--status-err-border)] text-[var(--status-err-text)] flex items-start gap-2"
+            >
+              <WarningCircle
+                size={15}
+                className="text-[var(--status-err)] shrink-0 mt-0.5"
+              />
+              <span className="font-mono text-[11px] break-all">{error}</span>
+            </div>
+          )}
+
           {!report ? (
             <>
               <p className="text-[var(--text-secondary)] leading-relaxed">
@@ -99,6 +159,7 @@ export function SafeEjectModal() {
                   type="checkbox"
                   checked={wipeCaches}
                   onChange={(e) => setWipeCaches(e.target.checked)}
+                  disabled={busy}
                   className="w-4 h-4 accent-[var(--accent)]"
                 />
                 <Trash size={14} className="text-[var(--text-muted)]" />
@@ -106,18 +167,33 @@ export function SafeEjectModal() {
               </label>
 
               <div className="flex justify-end gap-2 pt-2">
+                {error && (
+                  <button
+                    onClick={handleExitApp}
+                    disabled={closing || busy}
+                    className="h-8 px-3 rounded-lg bg-[var(--status-err-soft)] border border-[var(--status-err-border)] text-[var(--status-err-text)] font-medium cursor-pointer disabled:opacity-50 transition-colors duration-150 mr-auto"
+                  >
+                    Force exit app
+                  </button>
+                )}
                 <button
                   onClick={() => setOpen(false)}
-                  className="h-8 px-3 rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition-colors duration-150"
+                  disabled={busy}
+                  className="h-8 px-3 rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50 transition-colors duration-150"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={handlePrepare}
                   disabled={busy}
-                  className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-medium cursor-pointer disabled:opacity-50 transition-colors duration-150"
+                  className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors duration-150"
                 >
-                  {busy ? "Stopping..." : "Stop AI & prepare to unplug"}
+                  {busy && <CircleNotch size={13} className="animate-spin" />}
+                  {busy
+                    ? "Stopping & cleaning..."
+                    : error
+                    ? "Retry cleanup"
+                    : "Stop AI & prepare to unplug"}
                 </button>
               </div>
             </>
@@ -131,14 +207,14 @@ export function SafeEjectModal() {
                 />
                 <div className="space-y-1">
                   <div className="font-medium text-[var(--status-ok-text)] text-sm">
-                    Safe to unplug. Closing PARE...
+                    Ready to unplug safely
                   </div>
                   <p className="text-[var(--text-primary)] leading-relaxed">
-                    The AI stopped cleanly and cleared{" "}
+                    Cleanup finished. All AI engines stopped and{" "}
                     <span className="font-mono tabular-nums font-medium">
                       {formatBytes(report.bytes_freed)}
                     </span>{" "}
-                    of temporary files. App will close automatically.
+                    of temporary files were cleared. Confirm below to exit PARE.
                   </p>
                 </div>
               </div>
@@ -151,12 +227,21 @@ export function SafeEjectModal() {
                 </span>
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
                 <button
-                  onClick={() => api.quitApp()}
-                  className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-medium cursor-pointer transition-colors duration-150"
+                  onClick={() => setOpen(false)}
+                  disabled={closing}
+                  className="h-8 px-3 rounded-lg border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50 transition-colors duration-150"
                 >
-                  Close app now
+                  Keep using app
+                </button>
+                <button
+                  onClick={handleExitApp}
+                  disabled={closing}
+                  className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors duration-150"
+                >
+                  {closing && <CircleNotch size={13} className="animate-spin" />}
+                  {closing ? "Exiting..." : "Exit PARE"}
                 </button>
               </div>
             </div>
